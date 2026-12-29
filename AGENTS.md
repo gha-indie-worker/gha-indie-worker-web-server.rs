@@ -13,6 +13,7 @@ Canonical `web-server.rs` repository for [`gha-indie-worker`](https://github.com
 - Resolve git conflicts semantically; never rebase, stash, or reset.
 
 ## Functional programming conformance
+## Repository-local Git worktrees
 
 This repository carries an FP conformance ratchet. Before you land a change:
 

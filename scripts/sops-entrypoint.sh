@@ -70,6 +70,8 @@ secrets=$(sops --decrypt --input-type dotenv --output-type dotenv "$SOPS_SECRETS
 # expansion: a variable already present in the container environment wins, so
 # an orchestrator can still override a single value (including the OTEL_* set
 # by this image or by the Deployment) without re-encrypting.
+# A variable already present in the container environment wins, so an
+# orchestrator can still override a single value without re-encrypting.
 while IFS='=' read -r key value; do
   case "$key" in
     '' | '#'* | sops_*) continue ;;

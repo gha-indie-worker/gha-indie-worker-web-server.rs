@@ -9,6 +9,11 @@ target/
 .git
 .git/
 .github
+target/
+**/target/
+
+# VCS, editor and local tooling.
+.git/
 .gitignore
 .gitattributes
 .direnv/
@@ -24,6 +29,7 @@ node_modules/
 .vendor
 .vendor/
 .zed
+.vendor/
 .zed/
 result
 result-*
@@ -32,11 +38,11 @@ result-*
 # Canonical fragment from ORESoftware/ores-sops templates/consumer.dockerignore,
 # required by docs/consumer-boundary.md and enforced in CI
 # (.github/workflows/container-secret-boundary.yml).
+# required by docs/consumer-boundary.md and enforced in CI.
 #
 # Plaintext dotenv at every depth.
 .env
 .env.*
-*.env
 **/*.env
 **/*.env.*
 # Managed decrypted and encrypted environment trees.
