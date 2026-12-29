@@ -19,11 +19,7 @@ fn response_for(method: &str, path: &str) -> (u16, &'static str, String) {
     }
 
     match path {
-        "/healthz" | "/readyz" => (
-            200,
-            "text/html; charset=utf-8",
-            pages::health::markup(),
-        ),
+        "/healthz" | "/readyz" => (200, "text/html; charset=utf-8", pages::health::markup()),
         "/" => (200, "text/html; charset=utf-8", pages::home::markup()),
         _ => (404, "text/plain; charset=utf-8", "not found".to_owned()),
     }
@@ -48,7 +44,11 @@ fn handle_http(mut stream: TcpStream) -> Result<(), WebError> {
         return Ok(());
     }
     let request = std::str::from_utf8(&buffer[..read]).unwrap_or_default();
-    let mut parts = request.lines().next().unwrap_or_default().split_whitespace();
+    let mut parts = request
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .split_whitespace();
     let method = parts.next().unwrap_or_default();
     let target = parts.next().unwrap_or("/");
     let path = target.split('?').next().unwrap_or(target);
