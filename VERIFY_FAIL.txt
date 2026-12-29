@@ -1,0 +1,72 @@
+CLIPPY:
+    Checking gha-indie-worker-web-server v0.1.0 (/private/var/folders/py/p02bb3nd7n7_n9bplqrp27vh0000gp/T/opencode/orgs-work/gha-indie-worker/gha-indie-worker-web-server.rs)
+error: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+  --> src/server.rs:32:10
+   |
+32 |         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+   |          ^^^^^^^^^^^^
+   |
+   = note: `-D deprecated` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(deprecated)]`
+help: replace the use of the deprecated method
+   |
+32 -         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+32 +         .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+   |
+
+error: could not compile `gha-indie-worker-web-server` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `gha-indie-worker-web-server` (lib test) due to 1 previous error
+
+TEST:
+
+running 22 tests
+test server::server_adversarial_tests::exact_header_count_budget_admits_99_and_denies_100_fields ... ok
+test server::server_adversarial_tests::accepts_http_10_and_case_insensitive_host_without_implicit_bodies ... ok
+test server::server_adversarial_tests::one_byte_null_mutation_of_valid_request_always_fails_closed ... ok
+test server::server_adversarial_tests::rejects_host_ambiguity_and_body_framing_that_is_never_consumed ... ok
+test server::server_adversarial_tests::rejects_invalid_controls_in_target_and_header_values ... ok
+test server::server_adversarial_tests::startup_preserves_mainline_result_error_contract ... ok
+test server::tests::complete_request_admits_only_valid_route_line_and_headers ... ok
+test server::server_adversarial_tests::exact_request_line_budget_admits_boundary_and_denies_one_extra_byte ... ok
+test server::server_adversarial_tests::exact_header_byte_budget_denies_an_extra_byte ... ok
+test server::server_adversarial_tests::permit_is_returned_after_a_panicking_worker ... ok
+test server::server_adversarial_tests::actual_tcp_overload_returns_503_without_spawning_worker ... ok
+test server::tests::connection_budget_is_bounded_and_released ... ok
+test server::tests::request_line_and_headers_fail_closed_at_bounds ... ok
+test server::server_adversarial_tests::missing_route_keeps_mainline_plain_text_404_contract ... ok
+test flags::tests::unknown_options_fail_closed_without_echoing_values ... ok
+test server::tests::deadline_reader_fails_even_if_peer_keeps_connection_open ... ok
+test server::server_adversarial_tests::raw_sockets_return_specific_failure_status_and_never_reflect_bad_input ... ok
+test server::server_adversarial_tests::contending_threads_never_admit_more_than_the_budget ... ok
+test server::server_adversarial_tests::raw_sockets_preserve_head_length_and_route_semantics ... ok
+test server::tests::raw_socket_accepts_complete_health_and_rejects_partial_framing ... ok
+test flags::tests::nats_url_flag_resolves_and_credential_flags_are_rejected ... ok
+test server::server_adversarial_tests::short_deadline_rejects_open_partial_socket_without_waiting_for_idle_timeout ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling gha-indie-worker-web-server v0.1.0 (/private/var/folders/py/p02bb3nd7n7_n9bplqrp27vh0000gp/T/opencode/orgs-work/gha-indie-worker/gha-indie-worker-web-server.rs)
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+  --> src/server.rs:32:10
+   |
+32 |         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+   |          ^^^^^^^^^^^^
+   |
+   = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+   |
+32 -         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+32 +         .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+   |
+
+warning: `gha-indie-worker-web-server` (lib) generated 1 warning (run `cargo fix --lib -p gha-indie-worker-web-server` to apply 1 suggestion)
+warning: `gha-indie-worker-web-server` (lib test) generated 1 warning (1 duplicate)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.44s
+     Running unittests src/lib.rs (target/debug/build/gha-indie-worker-web-server/a61fa73b374ad895/out/gha_indie_worker_web_server-a61fa73b374ad895)
+     Running unittests src/main.rs (target/debug/build/gha-indie-worker-web-server/5935428cca5c52e5/out/gha_indie_worker_web_server-5935428cca5c52e5)
