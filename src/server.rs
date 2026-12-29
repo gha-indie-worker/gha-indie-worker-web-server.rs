@@ -1,113 +1,115 @@
 #![forbid(unsafe_code)]
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-
 use crate::config::WebConfig;
 use crate::error::WebError;
 use crate::pages;
 
-const MAX_REQUEST_HEAD: usize = 16 * 1024;
-
-fn response_for(method: &str, path: &str) -> (u16, &'static str, String) {
-    if method != "GET" {
-        return (
-            405,
-            "text/plain; charset=utf-8",
-            "method not allowed".to_owned(),
-        );
-    }
-
-    match path {
-        "/healthz" | "/readyz" => (200, "text/html; charset=utf-8", pages::health::markup()),
-        "/" => (200, "text/html; charset=utf-8", pages::home::markup()),
-        _ => (404, "text/plain; charset=utf-8", "not found".to_owned()),
-    }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BackendCapability {
+    DirectReadOnlyDatabase,
+    StatelessHttp,
+    DurableNats,
 }
 
-fn reason(status: u16) -> &'static str {
-    match status {
-        200 => "OK",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        _ => "Internal Server Error",
-    }
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StartupPlan {
+    pub bind: String,
+    pub capabilities: Vec<BackendCapability>,
 }
 
-fn handle_http(mut stream: TcpStream) -> Result<(), WebError> {
-    stream.set_read_timeout(Some(std::time::Duration::from_secs(3)))?;
-    stream.set_write_timeout(Some(std::time::Duration::from_secs(3)))?;
+pub fn startup_plan(config: &WebConfig) -> Result<StartupPlan, WebError> {
+    let bind = non_empty("GHA_INDIE_WORKER_WEB_BIND", &config.bind)?;
+    let optional_capabilities = [
+        config.database_url.as_ref().map(|value| {
+            (
+                BackendCapability::DirectReadOnlyDatabase,
+                "GHA_INDIE_WORKER_DATABASE_URL",
+                value,
+            )
+        }),
+        config.api_http_base.as_ref().map(|value| {
+            (
+                BackendCapability::StatelessHttp,
+                "GHA_INDIE_WORKER_API_HTTP_BASE",
+                value,
+            )
+        }),
+        config.nats_url.as_ref().map(|value| {
+            (
+                BackendCapability::DurableNats,
+                "GHA_INDIE_WORKER_NATS_URL",
+                value,
+            )
+        }),
+    ];
+    let capabilities = optional_capabilities
+        .into_iter()
+        .flatten()
+        .map(|(capability, field, value)| non_empty(field, value).map(|_| capability))
+        .collect::<Result<Vec<_>, _>>()?;
 
-    let mut buffer = [0_u8; MAX_REQUEST_HEAD];
-    let read = stream.read(&mut buffer)?;
-    if read == 0 {
-        return Ok(());
+    Ok(StartupPlan { bind, capabilities })
+}
+
+fn non_empty(field: &'static str, value: &str) -> Result<String, WebError> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Err(WebError::InvalidConfiguration(field));
     }
-    let request = std::str::from_utf8(&buffer[..read]).unwrap_or_default();
-    let mut parts = request
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .split_whitespace();
-    let method = parts.next().unwrap_or_default();
-    let target = parts.next().unwrap_or("/");
-    let path = target.split('?').next().unwrap_or(target);
-
-    let (status, content_type, body) = response_for(method, path);
-    let head = format!(
-        "HTTP/1.1 {status} {}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\ncache-control: no-store\r\nconnection: close\r\n\r\n",
-        reason(status),
-        body.len()
-    );
-    stream.write_all(head.as_bytes())?;
-    stream.write_all(body.as_bytes())?;
-    stream.flush()?;
-    Ok(())
+    Ok(value.to_owned())
 }
 
 pub fn run(config: &WebConfig) -> Result<(), WebError> {
-    if config.bind.trim().is_empty() {
-        return Err(WebError::Unavailable);
-    }
-    eprintln!("web bind {}", config.bind);
-    let listener = TcpListener::bind(config.bind.trim())?;
-    for connection in listener.incoming() {
-        match connection {
-            Ok(stream) => {
-                if let Err(error) = handle_http(stream) {
-                    eprintln!("web http connection failed: {error}");
-                }
-            }
-            Err(error) => eprintln!("web http accept failed: {error}"),
-        }
-    }
+    let plan = startup_plan(config)?;
+    println!("web bind {}", plan.bind);
+    println!("{}", pages::home::markup());
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::response_for;
+    use super::{startup_plan, BackendCapability, StartupPlan};
+    use crate::{config::WebConfig, error::WebError};
 
     #[test]
-    fn health_and_readiness_are_real_http_routes() {
-        for path in ["/healthz", "/readyz"] {
-            let (status, content_type, body) = response_for("GET", path);
-            assert_eq!(status, 200);
-            assert_eq!(content_type, "text/html; charset=utf-8");
-            assert!(body.contains("health ok"));
-        }
+    fn startup_plan_derives_capabilities_without_retaining_the_database_url() {
+        let config = WebConfig {
+            bind: " 127.0.0.1:8081 ".into(),
+            api_http_base: Some("http://api:8080".into()),
+            database_url: Some("postgres://sensitive-value".into()),
+            nats_url: Some("nats://worker:credential@nats.internal:4222".into()),
+        };
+
+        let plan = startup_plan(&config).expect("valid web startup plan");
+
+        assert_eq!(
+            plan,
+            StartupPlan {
+                bind: "127.0.0.1:8081".into(),
+                capabilities: vec![
+                    BackendCapability::DirectReadOnlyDatabase,
+                    BackendCapability::StatelessHttp,
+                    BackendCapability::DurableNats,
+                ],
+            }
+        );
+        assert!(!format!("{plan:?}").contains("sensitive-value"));
+        assert!(!format!("{plan:?}").contains("credential"));
     }
 
     #[test]
-    fn home_is_served() {
-        let (status, _, body) = response_for("GET", "/");
-        assert_eq!(status, 200);
-        assert!(body.contains("GHA Indie Worker"));
-    }
+    fn startup_plan_rejects_blank_optional_configuration() {
+        let error = startup_plan(&WebConfig {
+            bind: "127.0.0.1:8081".into(),
+            api_http_base: Some("  ".into()),
+            database_url: None,
+            nats_url: None,
+        })
+        .expect_err("blank API base must fail closed");
 
-    #[test]
-    fn unknown_routes_fail_closed() {
-        let (status, _, _) = response_for("GET", "/not-a-route");
-        assert_eq!(status, 404);
+        assert!(matches!(
+            error,
+            WebError::InvalidConfiguration("GHA_INDIE_WORKER_API_HTTP_BASE")
+        ));
     }
 }

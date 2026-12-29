@@ -8,6 +8,8 @@ pub enum WebError {
     Unauthenticated,
     #[error("unavailable")]
     Unavailable,
-    #[error("http listener failed: {0}")]
-    Io(#[from] std::io::Error),
+    #[error("invalid configuration: {0}")]
+    InvalidConfiguration(&'static str),
+    #[error("configuration resolution failed: {0}")]
+    ConfigurationResolution(String),
 }
