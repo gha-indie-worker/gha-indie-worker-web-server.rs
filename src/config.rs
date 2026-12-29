@@ -1,26 +1,25 @@
 #![forbid(unsafe_code)]
 
-use crate::env_map::{value, EnvMap};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
 pub struct WebConfig {
     pub bind: String,
     pub api_http_base: Option<String>,
     pub database_url: Option<String>,
+    pub nats_url: Option<String>,
 }
 
 impl WebConfig {
-    pub fn from_env_map(env: &EnvMap) -> Self {
+    pub fn from_map(environment: &BTreeMap<String, String>) -> Self {
         Self {
-            bind: value(env, "GHA_INDIE_WORKER_WEB_BIND")
-                .unwrap_or("127.0.0.1:8081")
-                .to_owned(),
-            api_http_base: value(env, "GHA_INDIE_WORKER_API_HTTP_BASE").map(str::to_owned),
-            database_url: value(env, "GHA_INDIE_WORKER_DATABASE_URL").map(str::to_owned),
+            bind: environment
+                .get("GHA_INDIE_WORKER_WEB_BIND")
+                .cloned()
+                .unwrap_or_else(|| "127.0.0.1:8081".into()),
+            api_http_base: environment.get("GHA_INDIE_WORKER_API_HTTP_BASE").cloned(),
+            database_url: environment.get("GHA_INDIE_WORKER_DATABASE_URL").cloned(),
+            nats_url: environment.get("GHA_INDIE_WORKER_NATS_URL").cloned(),
         }
-    }
-
-    pub fn from_env() -> Self {
-        Self::from_env_map(&std::env::vars().collect())
     }
 }
