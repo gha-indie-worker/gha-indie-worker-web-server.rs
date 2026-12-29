@@ -69,6 +69,10 @@ secrets=$(sops --decrypt --input-type dotenv --output-type dotenv "$SOPS_SECRETS
 # "$key=$value"` assigns it literally. Splitting on the first `=` only, via IFS,
 # keeps values that themselves contain `=` — URLs, base64, JWTs — intact.
 #
+# Presence is tested with `printenv`, not with an `eval` of a parameter
+# expansion: a variable already present in the container environment wins, so
+# an orchestrator can still override a single value (including the OTEL_* set
+# by this image or by the Deployment) without re-encrypting.
 # A variable already present in the container environment wins, so an
 # orchestrator can still override a single value without re-encrypting.
 while IFS='=' read -r key value; do
@@ -79,7 +83,7 @@ while IFS='=' read -r key value; do
       continue
       ;;
   esac
-  if [ -z "$(eval "printf '%s' \"\${$key+x}\"")" ]; then
+  if ! printenv "$key" >/dev/null 2>&1; then
     export "$key=$value"
   fi
 done <<EOF_SECRETS

@@ -1,5 +1,14 @@
 # Build output. The release target/ tree runs to gigabytes; sending it to the
 # daemon would dwarf the actual build context.
+target
+target/
+**/target
+**/target/
+
+# VCS, CI, editor and local tooling.
+.git
+.git/
+.github
 target/
 **/target/
 
@@ -10,12 +19,16 @@ target/
 .direnv/
 .idea/
 .vscode/
+node_modules
 node_modules/
 
 # zed-pkg install trees. These are materialized inside the build by the zpkg
 # stage; a developer's local symlink-mode install must not leak into the context
 # and shadow it (symlink-mode installs point into the local Zed store and would
 # dangle in a container).
+.vendor
+.vendor/
+.zed
 .vendor/
 .zed/
 result
@@ -23,6 +36,8 @@ result-*
 
 # BEGIN ores-sops consumer exclusions
 # Canonical fragment from ORESoftware/ores-sops templates/consumer.dockerignore,
+# required by docs/consumer-boundary.md and enforced in CI
+# (.github/workflows/container-secret-boundary.yml).
 # required by docs/consumer-boundary.md and enforced in CI.
 #
 # Plaintext dotenv at every depth.

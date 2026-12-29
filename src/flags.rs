@@ -1,21 +1,37 @@
-//! Fail-closed argv and environment resolution through flags-2-env.
+#![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+//! Fail-closed argv and environment resolution through flags-2-env.
+//!
+//! The `.cli-flags.toml` contract is embedded at compile time and materialized
+//! to a temporary file for the duration of one resolve, so a deployed binary
+//! does not depend on its working directory containing the contract (the
+//! runtime container image ships only the binary, sops and the entrypoint).
+//!
+//! Nothing in this module writes the process environment: the resolved values
+//! are returned as an `EnvMap` snapshot. See `src/env_map.rs`.
+
 use std::io::Write;
 
+use crate::env_map::{merge_env, EnvMap};
 use flags2env::BundledFlags2Env;
 use tempfile::NamedTempFile;
 
 const CONTRACT: &str = include_str!("../.cli-flags.toml");
 
-pub fn resolve() -> Result<BTreeMap<String, String>, String> {
+pub fn resolve() -> Result<EnvMap, String> {
     resolve_from(&std::env::args().collect::<Vec<_>>(), std::env::vars())
 }
 
-fn resolve_from(
+pub fn resolve_from(
     argv: &[String],
     environment: impl IntoIterator<Item = (String, String)>,
-) -> Result<BTreeMap<String, String>, String> {
+) -> Result<EnvMap, String> {
+    // Snapshot the environment once; it is both an input to flags-2-env and the
+    // base the resolved values are overlaid onto, so env keys that are NOT
+    // declared in .cli-flags.toml still reach the application. That is what
+    // carries secret-only material such as GHA_INDIE_WORKER_DATABASE_URL,
+    // which is deliberately not a public flag (see .cli-flags.toml).
+    let environment: EnvMap = environment.into_iter().collect();
     let mut contract = NamedTempFile::new()
         .map_err(|error| format!("cannot create embedded flags-2-env contract: {error}"))?;
     contract
@@ -33,6 +49,7 @@ fn resolve_from(
         .parse_structured(argv, Some(path))
         .map_err(|error| format!("flags-2-env parsing failed: {error}"))?;
 
+    // Errors name the option but never echo the value that failed.
     if !parsed.unknown_options.is_empty() {
         let names = parsed
             .unknown_options
@@ -55,18 +72,23 @@ fn resolve_from(
         ));
     }
 
+    // Precedence, lowest to highest: contract dotenv, process environment,
+    // dotenv overrides, flags actually given on the command line.
     let mut raw = parsed.dotenv;
-    raw.extend(environment);
+    raw.extend(environment.clone());
     raw.extend(parsed.dotenv_overrides);
     raw.extend(parsed.provided_flags);
     let typed = parser
         .coerce::<serde_json::Map<String, serde_json::Value>, _>(&raw, Some(path))
         .map_err(|error| format!("flags-2-env typed configuration failed: {error}"))?;
-    typed
+    let declared: EnvMap = typed
         .into_iter()
         .filter(|(_, value)| !value.is_null())
         .map(|(name, value)| scalar_string(&name, value).map(|value| (name, value)))
-        .collect()
+        .collect::<Result<EnvMap, String>>()?;
+    // Declared/typed values (CLI overrides, contract defaults) win over the
+    // raw environment snapshot; undeclared environment keys survive.
+    Ok(merge_env(environment, declared))
 }
 
 fn scalar_string(name: &str, value: serde_json::Value) -> Result<String, String> {
@@ -83,6 +105,7 @@ fn scalar_string(name: &str, value: serde_json::Value) -> Result<String, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::env_map::value;
 
     #[test]
     fn unknown_options_fail_closed_without_echoing_values() {
@@ -99,32 +122,59 @@ mod tests {
     }
 
     #[test]
-    fn nats_url_flag_resolves_and_credential_flags_are_rejected() {
-        let resolved = resolve_from(
+    fn cli_overrides_merge_into_map_without_mutating_process_env() {
+        let before = std::env::var_os("GHA_INDIE_WORKER_WEB_BIND");
+        let env = resolve_from(
             &[
-                "server".to_owned(),
-                "--gha-indie-worker-nats-url=nats://127.0.0.1:4222".to_owned(),
+                "svc".to_owned(),
+                "--bind".to_owned(),
+                "127.0.0.1:19001".to_owned(),
             ],
             std::iter::empty(),
         )
-        .expect("nats url is a documented flag");
-        assert!(
-            resolved
-                .values()
-                .any(|value| value == "nats://127.0.0.1:4222"),
-            "resolved keys: {:?}",
-            resolved.keys().collect::<Vec<_>>()
+        .expect("valid flags");
+        assert_eq!(
+            value(&env, "GHA_INDIE_WORKER_WEB_BIND"),
+            Some("127.0.0.1:19001")
         );
+        assert_eq!(std::env::var_os("GHA_INDIE_WORKER_WEB_BIND"), before);
+    }
 
-        let error = resolve_from(
-            &[
-                "server".to_owned(),
-                "--gha-indie-worker-nats-user=worker".to_owned(),
-            ],
-            std::iter::empty(),
+    #[test]
+    fn parse_failure_does_not_mutate_process_environment() {
+        let before = std::env::var_os("ENV_MAP_PROBE");
+        assert!(resolve_from(
+            &["svc".to_owned(), "--this-flag-is-not-declared".to_owned()],
+            [("ENV_MAP_PROBE".to_owned(), "keep".to_owned())],
         )
-        .expect_err("NATS credentials must not be CLI flags");
-        assert!(error.contains("--gha-indie-worker-nats-user"));
-        assert!(!error.contains("=worker"));
+        .is_err());
+        assert_eq!(std::env::var_os("ENV_MAP_PROBE"), before);
+    }
+
+    #[test]
+    fn undeclared_secret_environment_keys_survive_resolution() {
+        // GHA_INDIE_WORKER_DATABASE_URL is deliberately not a public flag, so it
+        // is absent from .cli-flags.toml and from the generated runtime. It must
+        // still reach the application through the environment snapshot.
+        let env = resolve_from(
+            &["svc".to_owned()],
+            [(
+                "GHA_INDIE_WORKER_DATABASE_URL".to_owned(),
+                "postgres://synthetic.invalid/db".to_owned(),
+            )],
+        )
+        .expect("valid flags");
+        assert_eq!(
+            value(&env, "GHA_INDIE_WORKER_DATABASE_URL"),
+            Some("postgres://synthetic.invalid/db")
+        );
+    }
+
+    #[test]
+    fn source_does_not_mutate_process_environment() {
+        const SRC: &str = include_str!("flags.rs");
+        let production = SRC.split("#[cfg(test)]").next().unwrap_or(SRC);
+        assert!(!production.contains("std::env::set_var"));
+        assert!(!production.contains("env::set_var"));
     }
 }
