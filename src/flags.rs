@@ -125,11 +125,18 @@ mod tests {
     fn cli_overrides_merge_into_map_without_mutating_process_env() {
         let before = std::env::var_os("GHA_INDIE_WORKER_WEB_BIND");
         let env = resolve_from(
-            &["svc".to_owned(), "--bind".to_owned(), "127.0.0.1:19001".to_owned()],
+            &[
+                "svc".to_owned(),
+                "--bind".to_owned(),
+                "127.0.0.1:19001".to_owned(),
+            ],
             std::iter::empty(),
         )
         .expect("valid flags");
-        assert_eq!(value(&env, "GHA_INDIE_WORKER_WEB_BIND"), Some("127.0.0.1:19001"));
+        assert_eq!(
+            value(&env, "GHA_INDIE_WORKER_WEB_BIND"),
+            Some("127.0.0.1:19001")
+        );
         assert_eq!(std::env::var_os("GHA_INDIE_WORKER_WEB_BIND"), before);
     }
 

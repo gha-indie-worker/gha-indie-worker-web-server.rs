@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-pub mod web_api_plane;
 pub mod auth;
 pub mod config;
 pub mod env_map;
@@ -11,3 +10,4 @@ pub mod persistence;
 pub mod server;
 pub mod state;
 pub mod transport;
+pub mod web_api_plane;
