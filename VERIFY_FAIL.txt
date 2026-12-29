@@ -1,48 +1,4 @@
 CLIPPY:
-    Updating crates.io index
-     Locking 42 packages to highest compatible versions
-      Adding atomic-waker v1.1.2
-      Adding axum v0.8.9
-      Adding axum-core v0.5.6
-      Adding bytes v1.12.2
-      Adding errno v0.3.15
-      Adding form_urlencoded v1.2.3
-      Adding futures-core v0.3.34
-      Adding futures-task v0.3.34
-      Adding futures-util v0.3.34
-      Adding http v1.6.0
-      Adding http-body v1.1.0
-      Adding http-body-util v0.1.5
-      Adding httparse v1.10.1
-      Adding httpdate v1.0.4
-      Adding hyper v1.13.1
-      Adding hyper-util v0.1.22
-      Adding libc v0.2.192
-      Adding log v0.4.35
-      Adding matchit v0.8.4 (available: v0.8.6)
-      Adding mime v0.3.18
-      Adding mio v1.2.6
-      Adding percent-encoding v2.3.2
-      Adding pin-project-lite v0.2.19
-      Adding ryu v1.0.23
-      Adding serde_path_to_error v0.1.20
-      Adding serde_urlencoded v0.7.1
-      Adding signal-hook-registry v1.4.9
-      Adding slab v0.4.12
-      Adding smallvec v1.16.7
-      Adding socket2 v0.6.7
-      Adding sync_wrapper v1.0.3
-      Adding tokio v1.55.1
-      Adding tokio-macros v2.7.2
-      Adding tower v0.5.3
-      Adding tower-layer v0.3.3
-      Adding tower-service v0.3.3
-      Adding tracing v0.1.45
-      Adding tracing-core v0.1.37
-      Adding wasi v0.11.1+wasi-snapshot-preview1
-      Adding windows-link v0.2.1
-      Adding windows-link v0.101.0
-      Adding windows-sys v0.61.2
     Checking gha-indie-worker-web-server v0.1.0 (/private/var/folders/py/p02bb3nd7n7_n9bplqrp27vh0000gp/T/opencode/orgs-work/gha-indie-worker/gha-indie-worker-web-server.rs)
 error: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
   --> src/server.rs:32:10
@@ -64,29 +20,31 @@ error: could not compile `gha-indie-worker-web-server` (lib test) due to 1 previ
 
 TEST:
 
-running 20 tests
-test server::server_adversarial_tests::accepts_http_10_and_case_insensitive_host_without_implicit_bodies ... ok
-test server::server_adversarial_tests::rejects_host_ambiguity_and_body_framing_that_is_never_consumed ... ok
+running 22 tests
 test server::server_adversarial_tests::exact_header_count_budget_admits_99_and_denies_100_fields ... ok
+test server::server_adversarial_tests::accepts_http_10_and_case_insensitive_host_without_implicit_bodies ... ok
+test server::server_adversarial_tests::one_byte_null_mutation_of_valid_request_always_fails_closed ... ok
+test server::server_adversarial_tests::rejects_host_ambiguity_and_body_framing_that_is_never_consumed ... ok
 test server::server_adversarial_tests::rejects_invalid_controls_in_target_and_header_values ... ok
 test server::server_adversarial_tests::startup_preserves_mainline_result_error_contract ... ok
-test server::tests::connection_budget_is_bounded_and_released ... ok
 test server::tests::complete_request_admits_only_valid_route_line_and_headers ... ok
-test server::server_adversarial_tests::one_byte_null_mutation_of_valid_request_always_fails_closed ... ok
-test server::server_adversarial_tests::actual_tcp_overload_returns_503_without_spawning_worker ... ok
-test server::tests::deadline_reader_fails_even_if_peer_keeps_connection_open ... ok
 test server::server_adversarial_tests::exact_request_line_budget_admits_boundary_and_denies_one_extra_byte ... ok
+test server::server_adversarial_tests::exact_header_byte_budget_denies_an_extra_byte ... ok
 test server::server_adversarial_tests::permit_is_returned_after_a_panicking_worker ... ok
+test server::server_adversarial_tests::actual_tcp_overload_returns_503_without_spawning_worker ... ok
+test server::tests::connection_budget_is_bounded_and_released ... ok
 test server::tests::request_line_and_headers_fail_closed_at_bounds ... ok
 test server::server_adversarial_tests::missing_route_keeps_mainline_plain_text_404_contract ... ok
-test server::server_adversarial_tests::exact_header_byte_budget_denies_an_extra_byte ... ok
+test flags::tests::unknown_options_fail_closed_without_echoing_values ... ok
+test server::tests::deadline_reader_fails_even_if_peer_keeps_connection_open ... ok
 test server::server_adversarial_tests::raw_sockets_return_specific_failure_status_and_never_reflect_bad_input ... ok
-test server::tests::raw_socket_accepts_complete_health_and_rejects_partial_framing ... ok
-test server::server_adversarial_tests::raw_sockets_preserve_head_length_and_route_semantics ... ok
 test server::server_adversarial_tests::contending_threads_never_admit_more_than_the_budget ... ok
+test server::server_adversarial_tests::raw_sockets_preserve_head_length_and_route_semantics ... ok
+test server::tests::raw_socket_accepts_complete_health_and_rejects_partial_framing ... ok
+test flags::tests::nats_url_flag_resolves_and_credential_flags_are_rejected ... ok
 test server::server_adversarial_tests::short_deadline_rejects_open_partial_socket_without_waiting_for_idle_timeout ... ok
 
-test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
 
 
 running 0 tests
@@ -109,6 +67,6 @@ help: replace the use of the deprecated method
 
 warning: `gha-indie-worker-web-server` (lib) generated 1 warning (run `cargo fix --lib -p gha-indie-worker-web-server` to apply 1 suggestion)
 warning: `gha-indie-worker-web-server` (lib test) generated 1 warning (1 duplicate)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.38s
-     Running unittests src/lib.rs (target/debug/build/gha-indie-worker-web-server/db3c223bfe342228/out/gha_indie_worker_web_server-db3c223bfe342228)
-     Running unittests src/main.rs (target/debug/build/gha-indie-worker-web-server/137e5780dcc926bf/out/gha_indie_worker_web_server-137e5780dcc926bf)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.44s
+     Running unittests src/lib.rs (target/debug/build/gha-indie-worker-web-server/a61fa73b374ad895/out/gha_indie_worker_web_server-a61fa73b374ad895)
+     Running unittests src/main.rs (target/debug/build/gha-indie-worker-web-server/5935428cca5c52e5/out/gha_indie_worker_web_server-5935428cca5c52e5)
