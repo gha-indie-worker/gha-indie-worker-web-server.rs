@@ -60,6 +60,16 @@ jobs:
       - name: Build
         run: cargo build --release --locked --target "$TARGET" --bin "$PROGRAM"
 
+      - name: Check that the program serves requests
+        shell: bash
+        run: |
+          set -euo pipefail
+          GHA_INDIE_WORKER_WEB_BIND=127.0.0.1:18091 "target/$TARGET/release/$PROGRAM" &
+          trap 'kill $!' EXIT
+          curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-connrefused \
+            --max-time 5 --output /dev/null http://127.0.0.1:18091/readyz
+          kill -0 $!
+
       - name: Write the receipt
         shell: bash
         run: |
