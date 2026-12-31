@@ -78,6 +78,7 @@ mod tests {
             acr: None,
             source: crate::session::ActorSource::Session,
             access_token: String::new(),
+            sid: None,
         });
         let html = page(&context, &PageMeta::new("Runs", "d").active("runs"), maud::html! {}).into_string();
 

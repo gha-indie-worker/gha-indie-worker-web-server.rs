@@ -221,6 +221,7 @@ mod tests {
             acr: None,
             source: crate::session::ActorSource::Session,
             access_token: String::new(),
+            sid: None,
         });
         assert_eq!(items(&context).len(), APP_SIGNED_IN.len());
     }

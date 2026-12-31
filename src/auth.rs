@@ -244,6 +244,7 @@ pub fn actor_from_introspection(introspection: &Introspection, token: &str) -> A
         acr: introspection.acr.clone(),
         source: ActorSource::SharedAuthBearer,
         access_token: token.to_owned(),
+        sid: None,
     }
 }
 

@@ -6,12 +6,9 @@
 //! API tokens, and the step-up factors (TOTP and passkeys) that shared-auth
 //! actually offers.
 //!
-//! Credentials never touch this server. Sign-up and sign-in hand off to
-//! shared-auth and come back through `/auth/callback`, where
-//! [`crate::session::complete_exchange`] mints this origin's cookie. TOTP
-//! enrolment and confirmation call shared-auth directly with the session's
-//! delegated access token, and the resulting `acr` is written back into the
-//! cookie so a stepped-up session stays stepped up.
+//! Sign-in is [`super::signin`]. TOTP enrolment and confirmation call
+//! shared-auth directly with the session's access token, and the resulting
+//! `acr` is written back into the cookie so a stepped-up session stays so.
 //!
 //! The passkey ceremony needs WebAuthn, which is browser API work: the server
 //! renders the ceremony options into a mount that the `islands` bundle drives,
@@ -19,7 +16,7 @@
 //! islands compiled out, the page says passkeys need the app bundle rather than
 //! offering a button that cannot work.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
@@ -72,10 +69,8 @@ pub const TOKEN_SCOPES: &[TokenScope] = &[
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(home))
-        .route("/login", get(login_page).post(login_start))
-        .route("/signup", get(signup_page).post(signup_start))
-        .route("/auth/callback", get(auth_callback))
-        .route("/verify-email", get(verify_email))
+        .route("/login", crate::hosts::signin::route())
+        .route("/signup", get(signup_page))
         .route("/workspace", get(workspace))
         .route("/tokens", get(tokens_page).post(create_token))
         .route("/tokens/{token_id}/revoke", post(revoke_token))
@@ -100,155 +95,15 @@ async fn home(Extension(context): Extension<RequestCtx>) -> Response {
     Redirect::to("/login").into_response()
 }
 
-#[derive(Debug, Deserialize)]
-pub struct NextQuery {
-    #[serde(default)]
-    pub next: Option<String>,
-}
-
-async fn login_page(Extension(context): Extension<RequestCtx>, Query(query): Query<NextQuery>) -> Response {
-    if context.actor.is_some() {
-        return Redirect::to("/workspace").into_response();
-    }
-    common::render(
-        &context,
-        &auth_meta("Personal account"),
-        credential_form(&context, &query, false),
-    )
-}
-
-async fn signup_page(Extension(context): Extension<RequestCtx>, Query(query): Query<NextQuery>) -> Response {
-    if context.actor.is_some() {
-        return Redirect::to("/workspace").into_response();
-    }
-    common::render(
-        &context,
-        &auth_meta("Create a personal account"),
-        credential_form(&context, &query, true),
-    )
-}
-
-fn auth_meta(title: &str) -> PageMeta {
-    PageMeta::new(title, "Personal accounts for GHA Indie Worker").with_chat(ChatAudience::Visitor)
-}
-
-/// One form, two modes. Both hand off to shared-auth; neither collects a secret.
-#[must_use]
-pub fn credential_form(context: &RequestCtx, query: &NextQuery, signup: bool) -> Markup {
-    let next = query
-        .next
-        .clone()
-        .filter(|value| crate::session::is_safe_next(value))
-        .unwrap_or_else(|| "/workspace".to_owned());
-    let action = if signup { "/signup" } else { "/login" };
-    let org_login = format!("{}/login", context.page().origin(Surface::Org));
-    html! {
-        section class="section" {
-            p class="eyebrow" { "INDIVIDUALS" }
-            h1 { @if signup { "Create a personal account" } @else { "Personal account" } }
-            p class="lede" {
-                "Your account is held by Shared Auth. This page never sees your password — it hands \
-                 you over and takes you back once you are confirmed."
-            }
-            (forms::form(&forms::FormAction::post(action), &context.csrf_token, html! {
-                input type="hidden" name="next" value=(next);
-                (forms::text_field("account-email", "email", "Email", "email", "", "", true))
-                (forms::actions(if signup { "Create account" } else { "Continue" }, "", ""))
-            }))
-            p {
-                @if signup {
-                    "Already have an account? " a class="text-link" href="/login" { "Sign in" } "."
-                } @else {
-                    "New here? " a class="text-link" href="/signup" { "Create an account" } "."
-                }
-            }
-            p { "Signing in for a team? " a class="text-link" href=(org_login) { "Use your organization" } "." }
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CredentialForm {
-    #[serde(default)]
-    pub csrf_token: Option<String>,
-    #[serde(default)]
-    pub email: String,
-    #[serde(default)]
-    pub next: Option<String>,
-}
-
-async fn login_start(
-    Extension(context): Extension<RequestCtx>,
-    State(state): State<AppState>,
-    Form(form): Form<CredentialForm>,
-) -> Response {
-    start_shared_auth(&context, &state, &form, "login").await
-}
-
-async fn signup_start(
-    Extension(context): Extension<RequestCtx>,
-    State(state): State<AppState>,
-    Form(form): Form<CredentialForm>,
-) -> Response {
-    start_shared_auth(&context, &state, &form, "signup").await
-}
-
-async fn start_shared_auth(context: &RequestCtx, state: &AppState, form: &CredentialForm, intent: &str) -> Response {
-    if let Err(error) = context.verify_form_csrf(&state.csrf, form.csrf_token.as_deref()) {
-        return common::error_page(context, &error);
-    }
-    let Some(base) = state.config.shared_auth.base.as_deref() else {
-        return common::error_page(context, &WebError::Unavailable);
-    };
-    let next = form
-        .next
-        .clone()
-        .filter(|value| crate::session::is_safe_next(value))
-        .unwrap_or_else(|| "/workspace".to_owned());
-    let redirect_uri = format!("{}/auth/callback", context.page().origin(Surface::User));
-    let target = format!(
-        "{}/auth/authorize?surface=user&intent={intent}&redirect_uri={}&state={}&login_hint={}",
-        base.trim_end_matches('/'),
-        crate::session::percent_encode_path(&redirect_uri),
-        crate::session::percent_encode_path(&next),
-        crate::session::percent_encode_path(form.email.trim()),
-    );
-    Redirect::to(&target).into_response()
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CallbackQuery {
-    #[serde(default)]
-    pub code: Option<String>,
-    #[serde(default)]
-    pub state: Option<String>,
-}
-
-async fn auth_callback(
-    Extension(context): Extension<RequestCtx>,
-    State(state): State<AppState>,
-    Query(query): Query<CallbackQuery>,
-) -> Response {
-    crate::session::complete_exchange(&state, &context, query.code.as_deref(), query.state.as_deref()).await
-}
-
-/// Shown after sign-up, while the address is unconfirmed.
-async fn verify_email(Extension(context): Extension<RequestCtx>) -> Response {
-    let meta = PageMeta::new(
-        "Confirm your email",
-        "Confirm your address to finish setting up your account",
-    )
-    .with_chat(ChatAudience::Visitor);
+/// Registration is not open to the public, so this explains instead of asking.
+async fn signup_page(Extension(context): Extension<RequestCtx>) -> Response {
+    let meta = PageMeta::new("Accounts", "How accounts are created").with_chat(ChatAudience::Visitor);
     let body = html! {
         section class="section" {
-            p class="eyebrow" { "ONE MORE STEP" }
-            h1 { "Confirm your email" }
-            (components::alert(
-                components::Tone::Neutral,
-                "Check your inbox",
-                "We sent a confirmation link. Open it on this device and you will land back here signed in.",
-            ))
-            p { "Wrong address? " a class="text-link" href="/signup" { "Start again" } "." }
+            p class="eyebrow" { "INDIVIDUALS" }
+            h1 { "Accounts are created for you" }
+            p class="lede" { "Public sign-up is closed. The administrator of this server creates accounts." }
+            p { "Already have one? " a class="text-link" href="/login" { "Sign in" } "." }
         }
     };
     common::render(&context, &meta, body)
@@ -540,17 +395,15 @@ async fn totp_confirm(
         .await
     {
         Ok(step_up) => {
-            let session = crate::session::SessionData {
-                sub: actor.sub.clone(),
-                access_token: step_up.access_token,
-                expires_at: i64::try_from(step_up.expires_at).unwrap_or(i64::MAX),
-                email: actor.email.clone(),
-                org_id: actor.org_id.clone(),
-                roles: actor.roles.clone(),
-                scopes: actor.scopes.clone(),
-                acr: step_up.acr,
-                surface: context.surface.label().to_owned(),
+            let Some(sid) = actor.sid.as_deref() else {
+                return common::error_page(&context, &WebError::Unauthenticated);
             };
+            let expires_at = i64::try_from(step_up.expires_at).unwrap_or(i64::MAX);
+            state.signin.step_up(sid, step_up.access_token, expires_at).await;
+            let ttl = i64::try_from(state.sessions.ttl_seconds()).unwrap_or(i64::MAX);
+            let closes_at = crate::session::now_unix().saturating_add(ttl);
+            let mut session = crate::session::SessionData::from_actor(&actor, context.surface, closes_at);
+            session.acr = step_up.acr;
             match state.sessions.encode(&session) {
                 Some(encoded) => crate::session::with_cookie(
                     Redirect::to("/security").into_response(),
@@ -727,35 +580,6 @@ mod tests {
             release_manifest_url: None,
             chat_enabled: true,
         }
-    }
-
-    #[test]
-    fn login_and_signup_share_a_form_but_not_a_call_to_action() {
-        let query = NextQuery { next: None };
-        let login = credential_form(&context(), &query, false).into_string();
-        assert!(login.contains(r#"hx-post="/login""#));
-        assert!(login.contains("Continue"));
-        assert!(login.contains("Create an account"));
-
-        let signup = credential_form(&context(), &query, true).into_string();
-        assert!(signup.contains(r#"hx-post="/signup""#));
-        assert!(signup.contains("Create account"));
-    }
-
-    #[test]
-    fn the_personal_form_points_teams_at_the_organization_host() {
-        let html = credential_form(&context(), &NextQuery { next: None }, false).into_string();
-        assert!(html.contains("https://org.indiebuild.dev/login"));
-    }
-
-    #[test]
-    fn an_unsafe_next_value_is_dropped_rather_than_echoed() {
-        let query = NextQuery {
-            next: Some("https://evil.example/steal".into()),
-        };
-        let html = credential_form(&context(), &query, false).into_string();
-        assert!(!html.contains("evil.example"));
-        assert!(html.contains(r#"name="next" value="/workspace""#));
     }
 
     #[test]

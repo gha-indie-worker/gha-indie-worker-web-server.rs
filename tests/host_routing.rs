@@ -218,7 +218,7 @@ async fn a_signed_out_visitor_is_redirected_to_login_rather_than_shown_the_produ
         .get("location")
         .and_then(|value| value.to_str().ok())
         .expect("a redirect target");
-    assert!(location.starts_with("https://user.indiebuild.dev/login"));
+    assert!(location.starts_with("https://app.indiebuild.dev/login"));
     assert!(
         location.contains("next=/runs"),
         "the redirect must remember the page: {location}"

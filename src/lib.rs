@@ -41,6 +41,7 @@ pub mod rate_limit;
 pub mod releases;
 pub mod server;
 pub mod session;
+pub mod signin;
 pub mod state;
 pub mod telemetry;
 pub mod transport;

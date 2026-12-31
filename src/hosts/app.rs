@@ -36,6 +36,7 @@ pub const RUN_PAGE_SIZE: u64 = 50;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(home))
+        .route("/login", crate::hosts::signin::route())
         .route("/dashboard", get(dashboard))
         .route("/runs", get(runs))
         .route("/runs/{run_id}", get(run_detail))

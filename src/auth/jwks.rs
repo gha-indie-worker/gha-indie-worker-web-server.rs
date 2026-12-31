@@ -81,6 +81,7 @@ impl FederatedClaims {
             acr: self.acr,
             source: ActorSource::FederatedJwt,
             access_token: token.to_owned(),
+            sid: None,
         }
     }
 }

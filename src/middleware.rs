@@ -174,10 +174,12 @@ async fn resolve_actor(state: &AppState, headers: &HeaderMap, surface: Surface) 
             }
         }
     }
-    state
-        .sessions
-        .read(headers, surface, now_unix())
-        .map(|session| Actor::from_session(&session))
+    let session = state.sessions.read(headers, surface, now_unix())?;
+    let mut actor = Actor::from_session(&session);
+    if let Some(sid) = session.sid.as_deref() {
+        actor.access_token = state.signin.access_token(sid).await?;
+    }
+    Some(actor)
 }
 
 /// A fresh 128-bit nonce per request. Never derived from anything guessable.

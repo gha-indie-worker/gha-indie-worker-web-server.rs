@@ -27,6 +27,7 @@ pub struct AppState {
     pub hosts: Arc<HostPolicy>,
     pub auth: Arc<AuthContext>,
     pub sessions: Arc<SessionCodec>,
+    pub signin: Arc<crate::signin::SignIn>,
     pub csrf: Arc<CsrfKey>,
     pub repo: Repo,
     pub chat: Arc<ChatService>,
@@ -105,6 +106,11 @@ impl AppState {
             config.cookies_secure(),
             config.session_ttl_seconds,
         ));
+        let signin = Arc::new(crate::signin::SignIn::new(
+            http.clone(),
+            config.shared_auth.base.as_deref(),
+            config.session_ttl_seconds,
+        ));
         let csrf = Arc::new(CsrfKey::new(
             &secret,
             config.csrf_cookie_name.clone(),
@@ -117,6 +123,7 @@ impl AppState {
             hosts,
             auth,
             sessions,
+            signin,
             csrf,
             repo,
             chat,

@@ -22,6 +22,8 @@ pub enum WebError {
     NotFound,
     #[error("bad request")]
     BadRequest(&'static str),
+    #[error("not available yet")]
+    NotAvailable,
     #[error("upstream unavailable")]
     Unavailable,
     #[error("rate limited")]
@@ -40,6 +42,7 @@ impl WebError {
             Self::CsrfRejected => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
+            Self::NotAvailable => StatusCode::NOT_IMPLEMENTED,
             Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
@@ -56,6 +59,7 @@ impl WebError {
             Self::CsrfRejected => "csrf_rejected",
             Self::NotFound => "not_found",
             Self::BadRequest(_) => "bad_request",
+            Self::NotAvailable => "not_available",
             Self::Unavailable => "upstream_unavailable",
             Self::RateLimited => "rate_limited",
             Self::Internal => "internal_error",
@@ -71,6 +75,7 @@ impl WebError {
             Self::CsrfRejected => "That form expired",
             Self::NotFound => "Nothing here",
             Self::BadRequest(_) => "That request was not understood",
+            Self::NotAvailable => "Not available yet",
             Self::Unavailable => "Temporarily unavailable",
             Self::RateLimited => "Too many requests",
             Self::Internal => "Something went wrong",
@@ -87,6 +92,7 @@ impl WebError {
             Self::NotFound => "The page you asked for does not exist on this host.",
             // `&&'static str` from the match ergonomics; the target is the inner one.
             Self::BadRequest(reason) => *reason,
+            Self::NotAvailable => "This server does not offer this yet. Nothing was changed.",
             Self::Unavailable => "A service this page depends on did not answer. Nothing was changed.",
             Self::RateLimited => "Slow down for a moment and try again.",
             Self::Internal => "The request failed before it finished. Nothing was changed.",

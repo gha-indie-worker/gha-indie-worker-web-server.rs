@@ -61,6 +61,9 @@ pub struct SessionData {
     /// The surface this session was minted on. A cookie replayed on another
     /// surface is rejected even if an attacker managed to move it.
     pub surface: String,
+    /// Names the server-side entry that holds this session's tokens.
+    #[serde(default)]
+    pub sid: Option<String>,
 }
 
 impl std::fmt::Debug for SessionData {
@@ -79,6 +82,23 @@ impl std::fmt::Debug for SessionData {
 }
 
 impl SessionData {
+    /// A session for `actor`. The access token stays on the server.
+    #[must_use]
+    pub fn from_actor(actor: &Actor, surface: Surface, expires_at: i64) -> Self {
+        Self {
+            sub: actor.sub.clone(),
+            access_token: String::new(),
+            expires_at,
+            email: actor.email.clone(),
+            org_id: actor.org_id.clone(),
+            roles: actor.roles.clone(),
+            scopes: actor.scopes.clone(),
+            acr: actor.acr.clone(),
+            surface: surface.label().to_owned(),
+            sid: actor.sid.clone(),
+        }
+    }
+
     #[must_use]
     pub fn is_expired(&self, now: i64) -> bool {
         self.expires_at <= now
@@ -111,6 +131,7 @@ pub struct Actor {
     pub source: ActorSource,
     /// Forwarded verbatim as `Authorization: Bearer …` on api-server writes.
     pub access_token: String,
+    pub sid: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -149,6 +170,7 @@ impl Actor {
             acr: session.acr.clone(),
             source: ActorSource::Session,
             access_token: session.access_token.clone(),
+            sid: session.sid.clone(),
         }
     }
 
@@ -373,67 +395,6 @@ pub fn with_cookie(mut response: Response, cookie: Option<HeaderValue>) -> Respo
     response
 }
 
-/// Completes the shared-auth code exchange and mints this origin's session.
-///
-/// The `code` the identity provider hands back is exchanged for a shared-auth
-/// access token, which is then verified through the same path as any other
-/// bearer — so an admin-instance credential is rejected here too, before it can
-/// ever become a cookie.
-///
-/// The cookie is written with **no `Domain` attribute**: signing in on `org.`
-/// does not sign anyone in on `user.` or `app.`.
-pub async fn complete_exchange(
-    state: &crate::state::AppState,
-    context: &crate::middleware::RequestCtx,
-    code: Option<&str>,
-    next: Option<&str>,
-) -> Response {
-    let target = next.filter(|value| is_safe_next(value)).unwrap_or("/").to_owned();
-
-    let Some(code) = code.map(str::trim).filter(|code| !code.is_empty()) else {
-        return login_redirect(context.surface, &context.base_domain, Some(&target));
-    };
-    let Some(client) = state.auth.shared_auth() else {
-        return crate::WebError::Unavailable.into_response();
-    };
-    let Ok(exchange) = client.exchange(code).await else {
-        return crate::WebError::Unauthenticated.into_response();
-    };
-
-    // Verify the freshly minted token exactly as a bearer would be verified, so
-    // the roles and organization on the cookie are the ones shared-auth asserts.
-    let actor = match state.auth.verify_bearer(&exchange.access_token).await {
-        Ok(actor) => actor,
-        Err(error) => return crate::WebError::from(error).into_response(),
-    };
-
-    let ttl = i64::try_from(state.sessions.ttl_seconds()).unwrap_or(i64::MAX);
-    let provider_expiry = i64::try_from(exchange.expires_at).unwrap_or(i64::MAX);
-    let session = SessionData {
-        sub: if actor.sub.is_empty() {
-            exchange.shared_user_id.clone()
-        } else {
-            actor.sub.clone()
-        },
-        access_token: exchange.access_token.clone(),
-        // Never outlive what the provider granted.
-        expires_at: provider_expiry.min(now_unix().saturating_add(ttl)),
-        email: actor.email.clone(),
-        org_id: actor.org_id.clone(),
-        roles: actor.roles.clone(),
-        scopes: actor.scopes.clone(),
-        acr: actor.acr.clone(),
-        surface: context.surface.label().to_owned(),
-    };
-    let Some(encoded) = state.sessions.encode(&session) else {
-        return crate::WebError::Internal.into_response();
-    };
-    with_cookie(
-        Redirect::to(&target).into_response(),
-        state.sessions.set_cookie(&encoded),
-    )
-}
-
 /// Extractor for handlers that require a signed-in principal.
 ///
 /// The principal itself is resolved once per request in
@@ -500,6 +461,7 @@ mod tests {
             scopes: vec!["runs:read".into()],
             acr: None,
             surface: surface.label().to_owned(),
+            sid: None,
         }
     }
 

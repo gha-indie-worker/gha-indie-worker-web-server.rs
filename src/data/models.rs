@@ -21,8 +21,11 @@ pub struct RunSummary {
     pub repository: String,
     /// Immutable 40-hex commit SHA. The independent lane never runs a branch.
     pub revision: String,
+    #[serde(alias = "workflow_path")]
     pub workflow_path: String,
+    #[serde(alias = "state")]
     pub status: String,
+    #[serde(alias = "created_at")]
     pub created_at: String,
     #[serde(default)]
     pub duration: Option<String>,
@@ -60,6 +63,7 @@ impl RunSummary {
 pub struct RunJob {
     pub id: String,
     pub name: String,
+    #[serde(alias = "state")]
     pub status: String,
     #[serde(default)]
     pub profile: Option<String>,
@@ -91,10 +95,14 @@ pub struct RunDetail {
 pub struct WorkerSummary {
     pub id: String,
     pub name: String,
+    #[serde(default)]
     pub os: String,
+    #[serde(default)]
     pub arch: String,
+    #[serde(alias = "state")]
     pub status: String,
     #[serde(default)]
+    #[serde(alias = "last_heartbeat_at")]
     pub last_seen_at: Option<String>,
     #[serde(default)]
     pub profiles: Vec<String>,
@@ -130,13 +138,20 @@ pub struct OrgSummary {
     pub billing_url: Option<String>,
 }
 
+/// The API lists only people who have joined.
+fn active() -> String {
+    "active".to_owned()
+}
+
 /// A member of an organization.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OrgMember {
+    #[serde(alias = "user_id")]
     pub id: String,
     pub email: String,
     pub role: String,
+    #[serde(default = "active")]
     pub status: String,
     #[serde(default)]
     pub invited_at: Option<String>,

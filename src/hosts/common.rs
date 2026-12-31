@@ -106,6 +106,9 @@ async fn logout(
     if let Err(error) = context.verify_form_csrf(&state.csrf, form.csrf_token.as_deref()) {
         return error_page(&context, &error);
     }
+    if let Some(sid) = context.actor.as_ref().and_then(|actor| actor.sid.as_deref()) {
+        state.signin.close(sid).await;
+    }
     with_cookie(Redirect::to("/").into_response(), state.sessions.clear_cookie())
 }
 

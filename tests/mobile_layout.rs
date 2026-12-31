@@ -45,7 +45,8 @@ async fn mobile_serves_the_same_pages_as_the_app_surface() {
 async fn mobile_reaches_the_personal_pages_under_a_prefix() {
     let response = get(&state(), MOBILE_HOST, "/me/login").await;
     assert_eq!(response.status(), StatusCode::OK);
-    assert!(text(response).await.contains("INDIVIDUALS"));
+    // The sign-in form is shared, and names the host it is served on.
+    assert!(text(response).await.contains("login-password"));
 }
 
 #[tokio::test]

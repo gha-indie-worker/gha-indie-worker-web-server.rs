@@ -25,6 +25,27 @@ use super::models::{
 /// Upper bound on a response body this server will parse.
 pub const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 
+#[derive(serde::Deserialize)]
+struct Me {
+    org_id: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct OrgCapacity {
+    seats: u32,
+    occupied_seats: u32,
+}
+
+#[derive(serde::Deserialize)]
+struct InvitationState {
+    state: String,
+}
+
+#[derive(serde::Deserialize)]
+struct LogText {
+    text: String,
+}
+
 #[derive(Clone)]
 pub struct ApiClient {
     base: String,
@@ -114,6 +135,12 @@ impl ApiClient {
 
     // ---- reads -------------------------------------------------------------
 
+    /// The organization the API resolved for this caller, if any.
+    pub async fn my_org(&self, bearer: Option<&str>) -> Result<Option<String>, WebError> {
+        let me: Me = self.get("/v1/users/me", bearer).await?;
+        Ok(me.org_id)
+    }
+
     pub async fn runs(&self, bearer: Option<&str>, limit: u64) -> Result<Vec<RunSummary>, WebError> {
         self.get(&format!("/v1/runs?limit={limit}"), bearer).await
     }
@@ -128,19 +155,28 @@ impl ApiClient {
         run_id: &str,
         since: Option<u64>,
     ) -> Result<Vec<String>, WebError> {
-        let path = match since {
-            Some(cursor) => format!("/v1/runs/{}/log?since={cursor}", encode_segment(run_id)),
-            None => format!("/v1/runs/{}/log", encode_segment(run_id)),
-        };
-        self.get(&path, bearer).await
+        // Logs belong to jobs, so a run's log is its jobs' logs in plan order.
+        let detail = self.run(bearer, run_id).await?;
+        let mut lines = Vec::new();
+        for job in &detail.jobs {
+            let path = format!(
+                "/v1/runs/{}/logs?job_id={}&after={}&limit=1000",
+                encode_segment(run_id),
+                encode_segment(&job.id),
+                since.unwrap_or(0)
+            );
+            let chunks: Vec<LogText> = self.get(&path, bearer).await?;
+            lines.extend(chunks.into_iter().map(|chunk| format!("{}  {}", job.name, chunk.text)));
+        }
+        Ok(lines)
     }
 
     pub async fn workers(&self, bearer: Option<&str>) -> Result<Vec<WorkerSummary>, WebError> {
         self.get("/v1/workers", bearer).await
     }
 
-    pub async fn plans(&self, bearer: Option<&str>) -> Result<Vec<PlanSummary>, WebError> {
-        self.get("/v1/plans", bearer).await
+    pub async fn plans(&self, _bearer: Option<&str>) -> Result<Vec<PlanSummary>, WebError> {
+        Err(WebError::NotAvailable)
     }
 
     pub async fn members(&self, bearer: Option<&str>, org_id: &str) -> Result<Vec<OrgMember>, WebError> {
@@ -149,40 +185,42 @@ impl ApiClient {
     }
 
     pub async fn seats(&self, bearer: Option<&str>, org_id: &str) -> Result<SeatUsage, WebError> {
-        self.get(&format!("/v1/orgs/{}/seats", encode_segment(org_id)), bearer)
+        let org: OrgCapacity = self
+            .get(&format!("/v1/orgs/{}", encode_segment(org_id)), bearer)
+            .await?;
+        // Only admins may list invitations; everyone else sees none pending.
+        let invitations: Vec<InvitationState> = match self
+            .get(&format!("/v1/orgs/{}/invitations", encode_segment(org_id)), bearer)
             .await
+        {
+            Ok(invitations) => invitations,
+            Err(WebError::Forbidden) => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        let pending = invitations.iter().filter(|item| item.state == "pending").count();
+        Ok(SeatUsage {
+            allocated: org.seats,
+            used: org.occupied_seats,
+            pending_invites: u32::try_from(pending).unwrap_or(u32::MAX),
+        })
     }
 
-    pub async fn audit(&self, bearer: Option<&str>, org_id: &str, limit: u64) -> Result<Vec<AuditEntry>, WebError> {
-        self.get(
-            &format!("/v1/orgs/{}/audit?limit={limit}", encode_segment(org_id)),
-            bearer,
-        )
-        .await
+    pub async fn audit(&self, _bearer: Option<&str>, _org_id: &str, _limit: u64) -> Result<Vec<AuditEntry>, WebError> {
+        Err(WebError::NotAvailable)
     }
 
-    pub async fn tokens(&self, bearer: Option<&str>) -> Result<Vec<TokenSummary>, WebError> {
-        self.get("/v1/me/tokens", bearer).await
+    pub async fn tokens(&self, _bearer: Option<&str>) -> Result<Vec<TokenSummary>, WebError> {
+        Err(WebError::NotAvailable)
     }
 
     // ---- writes ------------------------------------------------------------
 
-    pub async fn rerun(&self, bearer: Option<&str>, run_id: &str) -> Result<RunSummary, WebError> {
-        self.post(
-            &format!("/v1/runs/{}/rerun", encode_segment(run_id)),
-            bearer,
-            &serde_json::json!({}),
-        )
-        .await
+    pub async fn rerun(&self, _bearer: Option<&str>, _run_id: &str) -> Result<RunSummary, WebError> {
+        Err(WebError::NotAvailable)
     }
 
-    pub async fn cancel_run(&self, bearer: Option<&str>, run_id: &str) -> Result<RunSummary, WebError> {
-        self.post(
-            &format!("/v1/runs/{}/cancel", encode_segment(run_id)),
-            bearer,
-            &serde_json::json!({}),
-        )
-        .await
+    pub async fn cancel_run(&self, _bearer: Option<&str>, _run_id: &str) -> Result<RunSummary, WebError> {
+        Err(WebError::NotAvailable)
     }
 
     pub async fn create_org(&self, bearer: Option<&str>, name: &str, slug: &str) -> Result<OrgSummary, WebError> {
@@ -192,86 +230,53 @@ impl ApiClient {
 
     pub async fn start_domain_verification(
         &self,
-        bearer: Option<&str>,
-        org_id: &str,
-        domain: &str,
-        method: &str,
+        _bearer: Option<&str>,
+        _org_id: &str,
+        _domain: &str,
+        _method: &str,
     ) -> Result<serde_json::Value, WebError> {
-        self.post(
-            &format!("/v1/orgs/{}/domain", encode_segment(org_id)),
-            bearer,
-            &serde_json::json!({ "domain": domain, "method": method }),
-        )
-        .await
+        Err(WebError::NotAvailable)
     }
 
-    pub async fn allocate_seats(&self, bearer: Option<&str>, org_id: &str, seats: u32) -> Result<SeatUsage, WebError> {
-        self.post(
-            &format!("/v1/orgs/{}/seats", encode_segment(org_id)),
-            bearer,
-            &serde_json::json!({ "allocated": seats }),
-        )
-        .await
+    pub async fn allocate_seats(
+        &self,
+        _bearer: Option<&str>,
+        _org_id: &str,
+        _seats: u32,
+    ) -> Result<SeatUsage, WebError> {
+        Err(WebError::NotAvailable)
     }
 
     pub async fn invite_members(
         &self,
-        bearer: Option<&str>,
-        org_id: &str,
-        invites: &[(String, String)],
+        _bearer: Option<&str>,
+        _org_id: &str,
+        _invites: &[(String, String)],
     ) -> Result<Vec<InviteOutcome>, WebError> {
-        let payload: Vec<serde_json::Value> = invites
-            .iter()
-            .map(|(email, role)| serde_json::json!({ "email": email, "role": role }))
-            .collect();
-        self.post(
-            &format!("/v1/orgs/{}/invites", encode_segment(org_id)),
-            bearer,
-            &serde_json::json!({ "invites": payload }),
-        )
-        .await
+        Err(WebError::NotAvailable)
     }
 
     pub async fn set_member_role(
         &self,
-        bearer: Option<&str>,
-        org_id: &str,
-        member_id: &str,
-        role: &str,
+        _bearer: Option<&str>,
+        _org_id: &str,
+        _member_id: &str,
+        _role: &str,
     ) -> Result<OrgMember, WebError> {
-        self.post(
-            &format!(
-                "/v1/orgs/{}/members/{}/role",
-                encode_segment(org_id),
-                encode_segment(member_id)
-            ),
-            bearer,
-            &serde_json::json!({ "role": role }),
-        )
-        .await
+        Err(WebError::NotAvailable)
     }
 
     pub async fn create_token(
         &self,
-        bearer: Option<&str>,
-        name: &str,
-        scopes: &[String],
+        _bearer: Option<&str>,
+        _name: &str,
+        _scopes: &[String],
     ) -> Result<serde_json::Value, WebError> {
-        self.post(
-            "/v1/me/tokens",
-            bearer,
-            &serde_json::json!({ "name": name, "scopes": scopes }),
-        )
-        .await
+        Err(WebError::NotAvailable)
     }
 
-    pub async fn revoke_token(&self, bearer: Option<&str>, token_id: &str) -> Result<serde_json::Value, WebError> {
-        self.post(
-            &format!("/v1/me/tokens/{}/revoke", encode_segment(token_id)),
-            bearer,
-            &serde_json::json!({}),
-        )
-        .await
+    pub async fn revoke_token(&self, _bearer: Option<&str>, _token_id: &str) -> Result<serde_json::Value, WebError> {
+        Err(WebError::NotAvailable)
     }
 
     // ---- chat --------------------------------------------------------------

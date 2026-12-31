@@ -15,6 +15,7 @@ pub mod app;
 pub mod common;
 pub mod mobile;
 pub mod org;
+pub mod signin;
 pub mod unknown;
 pub mod user;
 
@@ -119,13 +120,13 @@ impl Surface {
         matches!(self, Self::App | Self::User | Self::Org | Self::Mobile)
     }
 
-    /// Where a signed-out visitor on this surface is sent to log in.
+    /// Where a signed-out visitor on this surface is sent to log in. Cookies are
+    /// host-only, so that is always the host they are on.
     #[must_use]
     pub fn login_origin(self, base_domain: &str) -> String {
         match self {
-            // app. and m. do not own credentials; personal login lives on user.
-            Self::App | Self::Mobile | Self::User | Self::Unknown => Self::User.origin(base_domain),
-            Self::Org => Self::Org.origin(base_domain),
+            Self::Unknown => Self::App.origin(base_domain),
+            surface => surface.origin(base_domain),
         }
     }
 }

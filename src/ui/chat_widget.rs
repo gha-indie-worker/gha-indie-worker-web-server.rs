@@ -138,6 +138,7 @@ mod tests {
             acr: None,
             source: ActorSource::Session,
             access_token: "tok".into(),
+            sid: None,
         });
     }
 

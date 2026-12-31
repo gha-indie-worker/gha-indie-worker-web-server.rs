@@ -14,7 +14,7 @@
 //! because [`OnboardingStep::VerifyDomain`] can only be reached from
 //! [`OnboardingStep::CreateOrg`]'s success path.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
@@ -158,8 +158,7 @@ pub struct WizardView {
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(overview))
-        .route("/login", get(login_page).post(login_start))
-        .route("/auth/callback", get(auth_callback))
+        .route("/login", crate::hosts::signin::route())
         .route("/onboarding", get(onboarding_root))
         .route("/onboarding/{step}", get(onboarding_step).post(onboarding_submit))
         .route("/members", get(members))
@@ -177,104 +176,6 @@ pub fn router(state: AppState) -> Router {
 }
 
 // ---- sign in ---------------------------------------------------------------
-
-#[derive(Debug, Deserialize)]
-pub struct NextQuery {
-    #[serde(default)]
-    pub next: Option<String>,
-}
-
-async fn login_page(Extension(context): Extension<RequestCtx>, Query(query): Query<NextQuery>) -> Response {
-    if context.actor.is_some() {
-        return Redirect::to("/").into_response();
-    }
-    let next = query
-        .next
-        .filter(|value| crate::session::is_safe_next(value))
-        .unwrap_or_else(|| "/".to_owned());
-    let meta = PageMeta::new(
-        "Sign in to your organization",
-        "Organization sign-in for GHA Indie Worker",
-    )
-    .with_chat(ChatAudience::Visitor);
-    let body = html! {
-        section class="section" {
-            p class="eyebrow" { "ORGANIZATIONS" }
-            h1 { "Sign in to your organization" }
-            p class="lede" {
-                "Organization accounts are held by Shared Auth, on its own host. You will come back \
-                 here once it has confirmed who you are."
-            }
-            (forms::form(&forms::FormAction::post("/login"), &context.csrf_token, html! {
-                input type="hidden" name="next" value=(next);
-                (forms::text_field("org-email", "email", "Work email", "email", "", "Use the address your organization invited.", true))
-                (forms::actions("Continue", "", ""))
-            }))
-            p { "No organization yet? " a class="text-link" href="/onboarding" { "Create one" } "." }
-            p {
-                "Looking for a personal account? "
-                a class="text-link" href=(format!("{}/login", context.page().origin(Surface::User))) { "Sign in on user.indiebuild.dev" }
-                "."
-            }
-        }
-    };
-    common::render(&context, &meta, body)
-}
-
-#[derive(Debug, Deserialize)]
-pub struct LoginForm {
-    #[serde(default)]
-    pub csrf_token: Option<String>,
-    #[serde(default)]
-    pub email: String,
-    #[serde(default)]
-    pub next: Option<String>,
-}
-
-/// Hands off to shared-auth. This server never sees a password.
-async fn login_start(
-    Extension(context): Extension<RequestCtx>,
-    State(state): State<AppState>,
-    Form(form): Form<LoginForm>,
-) -> Response {
-    if let Err(error) = context.verify_form_csrf(&state.csrf, form.csrf_token.as_deref()) {
-        return common::error_page(&context, &error);
-    }
-    let Some(base) = state.config.shared_auth.base.as_deref() else {
-        return common::error_page(&context, &WebError::Unavailable);
-    };
-    let next = form
-        .next
-        .filter(|value| crate::session::is_safe_next(value))
-        .unwrap_or_else(|| "/".to_owned());
-    let redirect_uri = format!("{}/auth/callback", context.page().origin(Surface::Org));
-    let target = format!(
-        "{}/auth/authorize?surface=org&redirect_uri={}&state={}&login_hint={}",
-        base.trim_end_matches('/'),
-        crate::session::percent_encode_path(&redirect_uri),
-        crate::session::percent_encode_path(&next),
-        crate::session::percent_encode_path(form.email.trim()),
-    );
-    Redirect::to(&target).into_response()
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CallbackQuery {
-    #[serde(default)]
-    pub code: Option<String>,
-    #[serde(default)]
-    pub state: Option<String>,
-}
-
-/// The shared-auth exchange: the federated code/token becomes a shared-auth
-/// access token, which becomes this origin's host-scoped cookie session.
-async fn auth_callback(
-    Extension(context): Extension<RequestCtx>,
-    State(state): State<AppState>,
-    Query(query): Query<CallbackQuery>,
-) -> Response {
-    crate::session::complete_exchange(&state, &context, query.code.as_deref(), query.state.as_deref()).await
-}
 
 // ---- onboarding ------------------------------------------------------------
 
@@ -336,6 +237,9 @@ async fn onboarding_submit(
 
     match step {
         OnboardingStep::CreateOrg => {
+            if context.actor.is_none() {
+                return crate::session::login_redirect(context.surface, &context.base_domain, Some(&step.path()));
+            }
             let name = form.name.trim();
             if name.is_empty() {
                 view.notice = Some("Give the organization a name.".to_owned());
@@ -347,7 +251,15 @@ async fn onboarding_submit(
                 slugify(&form.slug)
             };
             match state.repo.api().create_org(bearer, name, &slug).await {
-                Ok(_) => Redirect::to(&step.next().path()).into_response(),
+                // The steps between here and Done need endpoints the control
+                // plane does not have yet, so they are not forced on anyone.
+                Ok(org) => match crate::hosts::signin::with_org(&state, &context, &org.id) {
+                    Ok(cookie) => crate::session::with_cookie(
+                        Redirect::to(&OnboardingStep::Done.path()).into_response(),
+                        Some(cookie),
+                    ),
+                    Err(error) => common::error_page(&context, &error),
+                },
                 Err(error) => {
                     view.org_name = name.to_owned();
                     view.org_slug = slug;
@@ -598,6 +510,16 @@ fn invite_results(outcomes: &[InviteOutcome]) -> Markup {
 
 // ---- administration --------------------------------------------------------
 
+/// Signed out goes to sign-in; signed in without an organization goes to create.
+fn without_org(context: &RequestCtx) -> Response {
+    let target = if context.actor.is_some() {
+        OnboardingStep::CreateOrg.path()
+    } else {
+        "/login".to_owned()
+    };
+    Redirect::to(&target).into_response()
+}
+
 async fn overview(Extension(context): Extension<RequestCtx>) -> Response {
     if context.actor.is_none() {
         return Redirect::to("/login").into_response();
@@ -628,7 +550,7 @@ async fn overview(Extension(context): Extension<RequestCtx>) -> Response {
 
 async fn members(Extension(context): Extension<RequestCtx>, State(state): State<AppState>) -> Response {
     let Some(org_id) = context.org_id().map(str::to_owned) else {
-        return Redirect::to("/login").into_response();
+        return without_org(&context);
     };
     let meta = PageMeta::new("Members", "Everyone in this organization")
         .active("members")
@@ -697,7 +619,7 @@ async fn roles_page(Extension(context): Extension<RequestCtx>) -> Response {
 
 async fn seats_page(Extension(context): Extension<RequestCtx>, State(state): State<AppState>) -> Response {
     let Some(org_id) = context.org_id().map(str::to_owned) else {
-        return Redirect::to("/login").into_response();
+        return without_org(&context);
     };
     let meta = PageMeta::new("Seats", "Seat allocation and usage")
         .active("seats")
@@ -724,7 +646,7 @@ async fn seats_page(Extension(context): Extension<RequestCtx>, State(state): Sta
 
 async fn audit_page(Extension(context): Extension<RequestCtx>, State(state): State<AppState>) -> Response {
     let Some(org_id) = context.org_id().map(str::to_owned) else {
-        return Redirect::to("/login").into_response();
+        return without_org(&context);
     };
     let meta = PageMeta::new("Audit", "What changed, who changed it")
         .active("audit")
