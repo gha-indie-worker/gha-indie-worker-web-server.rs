@@ -57,6 +57,7 @@ pub fn build_router(state: &AppState) -> Router {
 /// The full router, with the fleet middleware installed around it.
 pub fn build_service(state: &AppState, logger: Option<Logger>) -> Result<Router, ServerError> {
     crate::middleware::install(build_router(state), state, logger)
+        .map(|router| router.layer(axum::middleware::from_fn(crate::middleware::restore_page_policy)))
         .map_err(|error| ServerError::Middleware(error.to_string()))
 }
 
@@ -171,6 +172,26 @@ fn spawn_tcp_avenue(state: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_page_policy_survives_the_fleet_middleware() {
+        use tower::ServiceExt as _;
+        let state = AppState::for_tests(WebConfig::for_tests());
+        let service = build_service(&state, None).expect("middleware installs");
+        let peer = axum::extract::ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 4000)));
+        let request = axum::http::Request::get("/login")
+            .extension(peer)
+            .header("host", "app.indiebuild.dev")
+            .body(axum::body::Body::empty())
+            .expect("request");
+        let response = service.oneshot(request).await.expect("answers");
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        let policies: Vec<_> = response.headers().get_all("content-security-policy").iter().collect();
+        assert_eq!(policies.len(), 1);
+        let policy = policies[0].to_str().expect("ascii");
+        assert!(policy.contains("style-src 'self' 'nonce-"), "{policy}");
+        assert!(policy.contains("frame-ancestors 'none'"));
+    }
 
     #[test]
     fn the_test_router_builds_without_touching_the_environment() {

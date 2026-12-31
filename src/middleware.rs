@@ -209,9 +209,31 @@ object-src 'none'"
     )
 }
 
+/// The policy this page was rendered for, kept beside the response so it can be
+/// put back after ores-middleware has written its default over the header.
+#[derive(Clone)]
+struct PagePolicy(HeaderValue);
+
+/// Outermost layer. The fleet default has no `style-src`, so it blocks the
+/// nonced stylesheet and leaves every page unstyled. Responses the app did not
+/// produce carry no [`PagePolicy`] and keep the default.
+pub async fn restore_page_policy(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    if let Some(PagePolicy(policy)) = response.extensions_mut().remove::<PagePolicy>() {
+        response
+            .headers_mut()
+            .insert(HeaderName::from_static("content-security-policy"), policy);
+    }
+    response
+}
+
 fn apply_security_headers(response: &mut Response, nonce: &str, path: &str) {
+    let policy = content_security_policy(nonce);
+    if let Ok(value) = HeaderValue::from_str(&policy) {
+        response.extensions_mut().insert(PagePolicy(value));
+    }
     let headers = response.headers_mut();
-    insert_static(headers, "content-security-policy", &content_security_policy(nonce));
+    insert_static(headers, "content-security-policy", &policy);
     insert_static(headers, "x-content-type-options", "nosniff");
     insert_static(headers, "referrer-policy", "strict-origin-when-cross-origin");
     insert_static(headers, "x-frame-options", "DENY");
