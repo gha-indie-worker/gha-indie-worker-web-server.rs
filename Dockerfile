@@ -60,6 +60,34 @@ ENV SOPS_SECRETS_FILE=/app/secrets/app.env \
     RUST_LOG=info
 # gha-indie-worker-web-server — production container image.
 #
+# ores-sops boundary:
+# - never copy plaintext OR ciphertext environment material into an image layer;
+# - mount ciphertext read-only at /run/secrets/app.env at runtime;
+# - supply the age key through SOPS_AGE_KEY_FILE (preferred) or SOPS_AGE_KEY;
+# - the entrypoint decrypts only in process memory before exec'ing the server.
+
+FROM rust:1.90-bookworm AS build
+WORKDIR /src
+COPY . .
+RUN cargo build --release --bin gha-indie-worker-web-server \
+    && strip "target/release/gha-indie-worker-web-server"
+
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates \
+    && apt-get clean \
+    && find /var/lib/apt/lists -mindepth 1 -delete \
+    && useradd --system --uid 65532 --no-create-home --shell /usr/sbin/nologin app
+
+COPY --from=build "/src/target/release/gha-indie-worker-web-server" "/usr/local/bin/gha-indie-worker-web-server"
+COPY --from=ghcr.io/getsops/sops:v3.10.2-alpine --chmod=0755 /usr/local/bin/sops /usr/local/bin/sops
+COPY --chmod=0755 scripts/sops-entrypoint.sh /usr/local/bin/sops-entrypoint.sh
+
+ENV GHA_INDIE_WORKER_WEB_BIND=0.0.0.0:8080 \
+    SOPS_SECRETS_FILE=/run/secrets/app.env \
+    HOME=/tmp
+EXPOSE 8080
+USER 65532:65532
 # Multi-stage. The toolchain stage is well over a gigabyte; nothing from it
 # reaches the runtime stage except one stripped binary, so the published image
 # is debian:bookworm-slim plus that binary plus sops.

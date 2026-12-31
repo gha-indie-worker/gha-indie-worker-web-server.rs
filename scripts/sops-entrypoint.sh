@@ -1,6 +1,10 @@
 #!/bin/sh
 # Container entrypoint: decrypt secrets at RUN time, then exec the real command.
 #
+# Ciphertext is mounted read-only at $SOPS_SECRETS_FILE (default
+# /run/secrets/app.env); it is never copied into the image. The age key arrives
+# at runtime through SOPS_AGE_KEY_FILE (preferred) or SOPS_AGE_KEY. Plaintext
+# exists only in this process environment before exec.
 # Pair with a Dockerfile that sets
 #   ENTRYPOINT ["/usr/local/bin/sops-entrypoint.sh"]
 #   CMD ["/usr/local/bin/<the server binary>"]
@@ -34,6 +38,7 @@ fi
 
 if [ -z "${SOPS_AGE_KEY:-}" ] && [ -z "${SOPS_AGE_KEY_FILE:-}" ]; then
   if [ "${SOPS_REQUIRE_KEY:-0}" = "1" ]; then
+    echo "sops-entrypoint: no SOPS_AGE_KEY or SOPS_AGE_KEY_FILE set (SOPS_REQUIRE_KEY=1)." >&2
     echo "sops-entrypoint: ciphertext at $SOPS_SECRETS_FILE but no SOPS_AGE_KEY or SOPS_AGE_KEY_FILE (SOPS_REQUIRE_KEY=1)." >&2
     echo "  docker run -e SOPS_AGE_KEY=\"\$(cat ~/.config/sops/age/keys.txt)\" ..." >&2
     echo "  or mount a key and set SOPS_AGE_KEY_FILE=/run/secrets/age.key" >&2
@@ -60,6 +65,8 @@ secrets=$(sops --decrypt --input-type dotenv --output-type dotenv "$SOPS_SECRETS
   exit 1
 }
 
+# Parse with read + export, never eval. Split on the first '=' only so URLs,
+# base64 values and JWTs stay intact. Orchestrator-set variables win.
 # Parsed with read + export, never eval. Split on the first '=' only so
 # URLs, base64 and JWTs stay intact. Orchestrator-set variables win
 # (including OTEL_* set by the Deployment / this image's ENV).
@@ -79,7 +86,7 @@ while IFS='=' read -r key value; do
       continue
       ;;
   esac
-  if [ -z "$(eval "printf '%s' \"\${$key+x}\"")" ]; then
+  if ! printenv "$key" >/dev/null 2>&1; then
     export "$key=$value"
   fi
 done <<EOF_SECRETS
@@ -87,6 +94,7 @@ $secrets
 EOF_SECRETS
 unset secrets
 
+# Application becomes PID 1 so docker stop / Kubernetes SIGTERM reach it.
 # The application replaces this shell and becomes PID 1, so `docker stop` and a
 # Kubernetes pod deletion deliver SIGTERM straight to it and it gets its full
 # terminationGracePeriod to drain and flush.

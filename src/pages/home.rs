@@ -1,15 +1,37 @@
 #![forbid(unsafe_code)]
 
 pub fn markup() -> String {
-    r##"<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>IndieBuild — local execution</title><style>
-:root{font-family:ui-sans-serif,system-ui,sans-serif;color:#e8ede8;background:#111713}body{max-width:1050px;margin:0 auto;padding:54px 24px}a{color:#9de1ad}header{border-bottom:1px solid #344137;padding-bottom:32px}small,.muted{color:#a4b3a7}h1{font-size:clamp(36px,6vw,64px);letter-spacing:-.05em;margin:16px 0}h2{font-size:20px}p{line-height:1.6}.tag{border:1px solid #55765c;border-radius:99px;padding:6px 12px;font-size:13px}section{margin-top:36px}.run{padding:22px 0;border-bottom:1px solid #344137;display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}.state{font-family:ui-monospace,monospace}.success{color:#9de1ad}.failure{color:#ffa390}code{font-family:ui-monospace,monospace;font-size:13px}footer{margin-top:48px;color:#a4b3a7;font-size:13px}
-</style></head><body><header><span class="tag">MACBOOK COMPUTE · GITHUB ACTIONS</span><h1>Build here.<br>Report there.</h1><p>Repository workflows execute on disposable local runners. GitHub schedules the jobs and records their results.</p></header>
-<section><h2>Latest verification runs</h2><p id="updated" class="muted">Loading recorded execution evidence…</p><div id="runs"></div></section>
-<section><h2>One workflow, your compute</h2><p>IndieBuild runners receive job instructions from GitHub. Each job gets a fresh container in the MacBook’s Linux VM. The runner exits after reporting its result.</p><p class="muted">A failed test stays failed. A queued job is not a successful build. The evidence below links to the full source revision and executed steps.</p></section><footer>IndieBuild · No hosted compute is used for the listed IndieBuild jobs. Artifact and cache storage have separate billing.</footer>
-<script>
-async function refresh(){try{const r=await fetch('/api/runs',{cache:'no-store'});if(!r.ok)throw Error('Evidence unavailable');const data=await r.json();document.querySelector('#updated').textContent='Evidence refreshed '+data.updatedAt;const root=document.querySelector('#runs');root.replaceChildren();for(const run of data.runs){const row=document.createElement('article');row.className='run';const info=document.createElement('div');const title=document.createElement('a');title.textContent=run.repository;title.href=run.url;title.rel='noreferrer';info.append(title,document.createElement('br'));const sha=document.createElement('code');sha.textContent=run.headSha;info.append(sha);const state=document.createElement('span');state.className='state '+(run.conclusion||'');state.textContent=run.conclusion||run.status;row.append(info,state);root.append(row)}if(!data.runs.length)root.textContent='No execution evidence recorded yet.'}catch(e){document.querySelector('#updated').textContent='Execution evidence is unavailable; no success is inferred.'}}
-refresh();setInterval(refresh,30000);
-</script></body></html>"##.to_owned()
+    r#"<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>IndieBuild · CI/CD control plane</title>
+  <style>
+    :root { color-scheme: dark; font-family: ui-sans-serif, system-ui, sans-serif; }
+    body { margin:0; min-height:100vh; background:#090d12; color:#edf2f7; display:grid; place-items:center; }
+    main { width:min(880px,calc(100vw - 40px)); }
+    .eyebrow { color:#7bdcb5; text-transform:uppercase; font-size:12px; font-weight:900; letter-spacing:.14em; }
+    h1 { font-size:clamp(38px,7vw,76px); line-height:1; margin:12px 0 18px; }
+    p { color:#aeb9c8; font-size:18px; line-height:1.55; max-width:720px; }
+    .actions { display:flex; gap:12px; margin-top:28px; flex-wrap:wrap; }
+    a { padding:11px 15px; border-radius:8px; text-decoration:none; font-weight:800; }
+    .primary { background:#7bdcb5; color:#07110d; } .secondary { border:1px solid #324057; color:#d6deea; }
+    .features { margin-top:48px; display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+    .feature { border:1px solid #253042; border-radius:10px; padding:16px; background:#101720; color:#aeb9c8; }
+    .feature strong { display:block; color:#fff; margin-bottom:6px; }
+    @media(max-width:720px){ .features{grid-template-columns:1fr;} }
+  </style>
+</head>
+<body><main>
+  <div class="eyebrow">GHA Indie Worker</div>
+  <h1>Build, deploy, and understand your infrastructure.</h1>
+  <p>IndieBuild is the Rust-first CI/CD control plane for pipelines, deployments, application health, infrastructure drift, runners, and error correlation.</p>
+  <div class="actions"><a class="primary" href="/login">Sign in</a><a class="secondary" href="/app/overview">Open app</a></div>
+  <div class="features">
+    <div class="feature"><strong>Pipelines</strong>Run attempts, job DAGs, steps, logs, artifacts and deployment links.</div>
+    <div class="feature"><strong>Applications & infra</strong>Desired/observed resource trees, environments, plans and drift.</div>
+    <div class="feature"><strong>Errors & ecosystem</strong>ores-err-trace correlation plus measurable ORES component adoption.</div>
+  </div>
+</main></body></html>"#.into()
 }

@@ -1,3 +1,14 @@
+# Build output and local tooling.
+.git
+.github
+target
+**/target
+node_modules
+.vendor
+.zed
+
+# ores-sops consumer boundary: neither plaintext nor ciphertext environment
+# artifacts belong in Docker build contexts, caches, provenance or registries.
 # Build output. The release target/ tree runs to gigabytes; sending it to the
 # daemon would dwarf the actual build context.
 target/
@@ -42,6 +53,8 @@ env/dec
 env/dec/**
 env/enc
 env/enc/**
+
+# Common local credential artifacts.
 # Common private-key and cloud credential artifacts.
 **/*.pem
 **/*.key
