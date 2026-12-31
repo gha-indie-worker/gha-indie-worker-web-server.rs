@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+use crate::api_client::ApiStatus;
+
 const NAV: &[(&str, &str)] = &[
     ("overview", "Overview"),
     ("applications", "Applications"),
@@ -24,7 +26,7 @@ fn escape_text(value: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-pub fn markup(active: &str) -> String {
+pub fn markup(active: &str, api: &ApiStatus) -> String {
     let active = if NAV.iter().any(|(slug, _)| *slug == active) {
         active
     } else {
@@ -53,19 +55,18 @@ pub fn markup(active: &str) -> String {
         .collect::<String>();
 
     let main = match active {
-        "overview" => overview(),
-        "applications" => applications(),
-        "pipelines" => pipelines(),
-        "deployments" => deployments(),
-        "environments" => environments(),
-        "infrastructure" => infrastructure(),
-        "runners" => runners(),
-        "errors" => errors(),
-        "artifacts" => artifacts(),
-        "ecosystem" => ecosystem(),
-        "audit" => audit(),
-        "settings" => settings(),
-        _ => overview(),
+        "applications" => applications().to_owned(),
+        "pipelines" => pipelines().to_owned(),
+        "deployments" => deployments().to_owned(),
+        "environments" => environments().to_owned(),
+        "infrastructure" => infrastructure().to_owned(),
+        "runners" => runners().to_owned(),
+        "errors" => errors().to_owned(),
+        "artifacts" => artifacts().to_owned(),
+        "ecosystem" => ecosystem().to_owned(),
+        "audit" => audit().to_owned(),
+        "settings" => settings().to_owned(),
+        _ => overview(api),
     };
 
     format!(
@@ -116,15 +117,28 @@ pub fn markup(active: &str) -> String {
     )
 }
 
-fn overview() -> &'static str {
-    r#"<div class="notice">Canonical execution/deployment/infra state comes from Neon/PostgreSQL. Personal view state belongs in Supabase. Error groups come from <code>ORESoftware/ores-err-trace</code>.</div>
+fn api_panel(api: &ApiStatus) -> String {
+    let (class, text) = match api {
+        ApiStatus::NotConfigured => ("warn", "not configured".to_owned()),
+        ApiStatus::Unavailable => ("danger", "unavailable".to_owned()),
+        ApiStatus::Connected { resource } => (
+            "good",
+            format!("connected · serves {}", escape_text(resource)),
+        ),
+    };
+    format!(r#"<div class="panel"><h2>API server</h2><div class="{class}">{text}</div></div>"#)
+}
+
+fn overview(api: &ApiStatus) -> String {
+    const BODY: &str = r#"<div class="notice">Canonical execution/deployment/infra state comes from Neon/PostgreSQL. Personal view state belongs in Supabase. Error groups come from <code>ORESoftware/ores-err-trace</code>.</div>
 <div class="grid">
  <div class="card"><div class="meta">Applications healthy</div><div class="kpi good">—</div></div>
  <div class="card"><div class="meta">Runs active</div><div class="kpi">—</div></div>
  <div class="card"><div class="meta">Deployments waiting</div><div class="kpi warn">—</div></div>
  <div class="card"><div class="meta">Unresolved errors</div><div class="kpi danger">—</div></div>
 </div>
-<div class="panel"><h2>Recent activity</h2><table><thead><tr><th>Type</th><th>Repository / app</th><th>State</th><th>Revision</th><th>Age</th></tr></thead><tbody><tr><td colspan="5" class="meta">Connect the read-only projection API to populate this view.</td></tr></tbody></table></div>"#
+<div class="panel"><h2>Recent activity</h2><table><thead><tr><th>Type</th><th>Repository / app</th><th>State</th><th>Revision</th><th>Age</th></tr></thead><tbody><tr><td colspan="5" class="meta">Connect the read-only projection API to populate this view.</td></tr></tbody></table></div>"#;
+    format!("{}{BODY}", api_panel(api))
 }
 
 fn applications() -> &'static str {
@@ -174,10 +188,11 @@ fn settings() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::markup;
+    use crate::api_client::ApiStatus;
 
     #[test]
     fn shell_exposes_operational_navigation_and_error_owner() {
-        let pipelines = markup("pipelines");
+        let pipelines = markup("pipelines", &ApiStatus::NotConfigured);
         for label in [
             "Applications",
             "Pipelines",
@@ -193,14 +208,23 @@ mod tests {
         assert!(pipelines.contains("aria-current=\"page\""));
         assert!(!pipelines.contains("React"));
 
-        let errors = markup("errors");
+        let errors = markup("errors", &ApiStatus::NotConfigured);
         assert!(errors.contains("ORESoftware/ores-err-trace"));
         assert!(errors.contains("public.error_tracking"));
     }
 
     #[test]
     fn unknown_section_falls_back_to_overview() {
-        let html = markup("not-a-section");
+        let html = markup("not-a-section", &ApiStatus::NotConfigured);
         assert!(html.contains("<title>Overview · IndieBuild</title>"));
+    }
+
+    #[test]
+    fn overview_reports_the_api_connection_and_escapes_its_answer() {
+        let connected = ApiStatus::Connected {
+            resource: "<b>WorkerLease".into(),
+        };
+        assert!(markup("overview", &connected).contains("connected · serves &lt;b&gt;WorkerLease"));
+        assert!(markup("overview", &ApiStatus::Unavailable).contains("unavailable"));
     }
 }

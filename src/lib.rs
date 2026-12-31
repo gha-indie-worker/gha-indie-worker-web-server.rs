@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod api_client;
 pub mod auth;
 pub mod config;
 pub mod error;
