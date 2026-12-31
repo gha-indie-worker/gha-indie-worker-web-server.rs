@@ -6,6 +6,32 @@ Rust web server (Axum/Maud/HTMX). Four API avenues live in `src/transport`.
 configuration and derives non-sensitive backend capabilities before `run`
 produces output; database connection strings never enter the printable plan.
 
+## Finished builds
+
+The workflow "Build program and receipt" builds the server for Linux (x86-64 and
+ARM) and macOS (Apple silicon). Each download holds the program and an
+`indiebuild.artifact.v1` receipt: its hash, size, computer type and commit.
+Bretelle can check and run it without building it again:
+
+```sh
+gh run download <run-id> -n gha-indie-worker-web-server-aarch64-apple-darwin -D my-app/dist
+```
+
+```toml
+# my-app/bretelle.toml
+port = 18091
+health_path = "/readyz"
+
+[app]
+receipt = "dist/gha-indie-worker-web-server.json"
+
+[app.env]
+GHA_INDIE_WORKER_WEB_BIND = "127.0.0.1:{port}"
+```
+
+Receipts are not signed. They show that the program is the one described, not
+who built it. Downloads are kept for 14 days.
+
 <!-- org sweep last-pusher reset PR #7 -->
 
 <!-- org sweep last-pusher reset PR #18 -->
