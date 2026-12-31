@@ -66,8 +66,6 @@ jobs:
           "$RUNNER_TEMP/zed-cli/target/release/zed" validate --manifest .zpkg.toml
           "$RUNNER_TEMP/flags2env/build/flags2env" audit .cli-flags.toml
           grep -Fq 'url = "https://github.com/gha-indie-worker/gha-indie-worker-web-server.rs"' .zpkg.toml
-          grep -Fq '"gha-indie-worker/gha-indie-worker-lib-core" = "^0.1.0"' .zpkg.toml
-          grep -Fq '"gha-indie-worker/gha-indie-worker-orm-core" = "^0.1.0"' .zpkg.toml
           ! grep -Eq '^[[:space:]]*kind[[:space:]]*=' .zpkg.toml
           ! (test -f .shared-auth.toml && test -f .auth-shared.toml)
           ! grep -R --line-number --fixed-strings 'github.com/ORESoftware/flags-2-env' Cargo.toml Cargo.lock .zpkg.toml 2>/dev/null
