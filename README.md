@@ -6,6 +6,10 @@ Rust web server (Axum/Maud/HTMX). Four API avenues live in `src/transport`.
 configuration and derives non-sensitive backend capabilities before `run`
 produces output; database connection strings never enter the printable plan.
 
+`GET /api/runs` serves the JSON file named by `GHA_INDIE_WORKER_STATUS_FILE`,
+read again on each request. It returns 503 when the file is not set, missing,
+larger than 1 MiB or not valid JSON.
+
 ## Finished builds
 
 The workflow "Build program and receipt" builds the server for Linux (x86-64 and

@@ -39,3 +39,9 @@ env = "GHA_INDIE_WORKER_NATS_URL"
 aliases = ["gha-indie-worker-nats-url"]
 type = "string"
 help = "NATS broker URL. Credentials stay in the environment or secret store, never as CLI flags."
+
+[flags.gha-indie-worker-status-file]
+env = "GHA_INDIE_WORKER_STATUS_FILE"
+aliases = ["gha-indie-worker-status-file"]
+type = "string"
+help = "Path to the JSON file of recent CI runs served at /api/runs."
