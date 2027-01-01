@@ -1,0 +1,99 @@
+name: Build program and receipt
+
+# Builds the server for each supported computer and uploads it together with an
+# indiebuild.artifact.v1 receipt. `bretelle up` reads the receipt to check and
+# run the program without building it again.
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/build-program.yml'
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+          - target: aarch64-apple-darwin
+            runner: macos-15
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      PROGRAM: gha-indie-worker-web-server
+      TARGET: ${{ matrix.target }}
+      # A pull request is built from its own commit, not from GitHub's temporary
+      # merge commit, so that the receipt names a commit that exists.
+      SOURCE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      SOURCE_REPO: ${{ github.event.pull_request.head.repo.html_url || format('{0}/{1}', github.server_url, github.repository) }}
+    steps:
+      - name: Check out the commit to build
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE_REVISION }}
+          persist-credentials: false
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30
+        with:
+          toolchain: '1.90.0'
+          targets: ${{ matrix.target }}
+
+      - name: Build
+        run: cargo build --release --locked --target "$TARGET" --bin "$PROGRAM"
+
+      - name: Check that the program serves requests
+        shell: bash
+        run: |
+          set -euo pipefail
+          GHA_INDIE_WORKER_WEB_BIND=127.0.0.1:18091 "target/$TARGET/release/$PROGRAM" &
+          trap 'kill $!' EXIT
+          curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-connrefused \
+            --max-time 5 --output /dev/null http://127.0.0.1:18091/readyz
+          kill -0 $!
+
+      - name: Write the receipt
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
+          git diff --exit-code HEAD
+          mkdir dist
+          cp "target/$TARGET/release/$PROGRAM" "dist/$PROGRAM"
+          jq -n \
+            --arg path "$PROGRAM" \
+            --arg sha256 "$(shasum -a 256 "dist/$PROGRAM" | cut -d ' ' -f 1)" \
+            --argjson size_bytes "$(wc -c < "dist/$PROGRAM")" \
+            --arg target "$TARGET" \
+            --arg source_repo "$SOURCE_REPO" \
+            --arg source_revision "$SOURCE_REVISION" \
+            '{schema: "indiebuild.artifact.v1", kind: "binary", $path, $sha256,
+              $size_bytes, $target, $source_repo, $source_revision}' \
+            > "dist/$PROGRAM.json"
+          cat "dist/$PROGRAM.json"
+
+      - name: Upload the program and its receipt
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ env.PROGRAM }}-${{ matrix.target }}
+          path: dist
+          if-no-files-found: error
+          retention-days: 14
