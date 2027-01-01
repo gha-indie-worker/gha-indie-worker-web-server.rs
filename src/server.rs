@@ -11,6 +11,7 @@ use axum::{
     routing::get,
     Json, Router,
 };
+use std::io::Read;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BackendCapability {
@@ -110,7 +111,50 @@ async fn health() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "ok": true, "service": "gha-indie-worker-web-server" }))
 }
 
-pub fn router(api: ApiClient) -> Router {
+const MAX_STATUS_BYTES: u64 = 1024 * 1024;
+
+fn read_status_file(path: &str) -> Option<String> {
+    let mut body = String::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_STATUS_BYTES + 1)
+        .read_to_string(&mut body)
+        .ok()?;
+    let valid = body.len() as u64 <= MAX_STATUS_BYTES
+        && serde_json::from_str::<serde::de::IgnoredAny>(&body).is_ok();
+    valid.then_some(body)
+}
+
+/// Recent CI runs for the status page. A missing, oversized or malformed file
+/// is reported as unavailable, never as an empty list.
+async fn runs(status_file: Option<String>) -> Response {
+    let body = match status_file {
+        Some(path) => tokio::task::spawn_blocking(move || read_status_file(&path))
+            .await
+            .ok()
+            .flatten(),
+        None => None,
+    };
+    let (status, body) = match body {
+        Some(body) => (StatusCode::OK, body),
+        None => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            r#"{"error":"execution evidence unavailable"}"#.to_owned(),
+        ),
+    };
+    (
+        status,
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+pub fn router(api: ApiClient, status_file: Option<String>) -> Router {
     Router::new()
         .route("/", get(|| async { Html(pages::home::markup()) }))
         .route("/login", get(|| async { Html(pages::login::markup()) }))
@@ -119,6 +163,7 @@ pub fn router(api: ApiClient) -> Router {
         .route("/app/{section}", get(app_section))
         .route("/healthz", get(health))
         .route("/readyz", get(health))
+        .route("/api/runs", get(move || runs(status_file.clone())))
         .with_state(api)
 }
 
@@ -127,7 +172,7 @@ pub async fn run(config: &WebConfig) -> Result<(), WebError> {
     let api = ApiClient::new(config.api_http_base.as_deref())?;
     let listener = tokio::net::TcpListener::bind(&plan.bind).await?;
     println!("web Http endpoint {}", listener.local_addr()?);
-    axum::serve(listener, router(api)).await?;
+    axum::serve(listener, router(api, config.status_file.clone())).await?;
     Ok(())
 }
 
@@ -147,6 +192,7 @@ mod tests {
             api_http_base: Some("http://api:8080".into()),
             database_url: Some("postgres://sensitive-value".into()),
             nats_url: Some("nats://worker:credential@nats.internal:4222".into()),
+            status_file: None,
         };
 
         let plan = startup_plan(&config).expect("valid web startup plan");
@@ -173,6 +219,7 @@ mod tests {
             api_http_base: Some("  ".into()),
             database_url: None,
             nats_url: None,
+            status_file: None,
         })
         .expect_err("blank API base must fail closed");
 
@@ -191,7 +238,7 @@ mod tests {
         if let Some(token) = bearer {
             builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
         }
-        let response = router(ApiClient::new(None).expect("client"))
+        let response = router(ApiClient::new(None).expect("client"), None)
             .oneshot(builder.body(Body::empty()).expect("request"))
             .await
             .expect("router response");
@@ -291,5 +338,70 @@ mod tests {
         let (wrong_method, _, _) = request(Method::POST, "/", None).await;
         assert_eq!(missing, StatusCode::NOT_FOUND);
         assert_eq!(wrong_method, StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    async fn runs_response(status_file: Option<String>) -> (StatusCode, HeaderMap, String) {
+        let response = router(ApiClient::new(None).expect("client"), status_file)
+            .oneshot(
+                Request::builder()
+                    .uri("/api/runs")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("router response");
+        let (status, headers) = (response.status(), response.headers().clone());
+        let body = to_bytes(response.into_body(), 2 * 1024 * 1024)
+            .await
+            .expect("response body");
+        (
+            status,
+            headers,
+            String::from_utf8(body.to_vec()).expect("utf8 body"),
+        )
+    }
+
+    #[tokio::test]
+    async fn runs_serves_the_status_file_and_picks_up_changes() {
+        let file = tempfile::NamedTempFile::new().expect("status file");
+        let path = Some(file.path().to_str().expect("utf8 path").to_owned());
+        for expected in [
+            r#"{"runs":[],"updatedAt":"a"}"#,
+            r#"{"runs":[{}],"updatedAt":"b"}"#,
+        ] {
+            std::fs::write(file.path(), expected).expect("write status");
+            let (status, headers, body) = runs_response(path.clone()).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(headers[header::CONTENT_TYPE], "application/json");
+            assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+            assert_eq!(body, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn runs_is_unavailable_without_a_valid_bounded_status_file() {
+        let file = tempfile::NamedTempFile::new().expect("status file");
+        let path = file.path().to_str().expect("utf8 path").to_owned();
+        let limit = MAX_STATUS_BYTES as usize;
+        let largest = format!("\"{}\"", "a".repeat(limit - 2));
+        std::fs::write(&path, &largest).expect("write status");
+        assert_eq!(runs_response(Some(path.clone())).await.0, StatusCode::OK);
+
+        for bad in [
+            String::new(),
+            "{\"runs\":[".to_owned(),
+            format!("\"{}\"", "a".repeat(limit - 1)),
+        ] {
+            std::fs::write(&path, bad).expect("write status");
+            let (status, _, body) = runs_response(Some(path.clone())).await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            assert!(body.contains("unavailable"));
+        }
+        for missing in [None, Some(format!("{path}.missing"))] {
+            assert_eq!(
+                runs_response(missing).await.0,
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+        }
     }
 }
