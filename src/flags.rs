@@ -127,4 +127,18 @@ mod tests {
         assert!(error.contains("--gha-indie-worker-nats-user"));
         assert!(!error.contains("=worker"));
     }
+
+    #[test]
+    fn status_file_from_the_environment_reaches_the_configuration() {
+        let resolved = resolve_from(
+            &["server".to_owned()],
+            [(
+                "GHA_INDIE_WORKER_STATUS_FILE".to_owned(),
+                "/srv/runs.json".to_owned(),
+            )],
+        )
+        .expect("declared setting");
+        let config = crate::config::WebConfig::from_map(&resolved);
+        assert_eq!(config.status_file.as_deref(), Some("/srv/runs.json"));
+    }
 }
