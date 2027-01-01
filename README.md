@@ -9,6 +9,7 @@ produces output; database connection strings never enter the printable plan.
 `GET /api/runs` serves the JSON file named by `GHA_INDIE_WORKER_STATUS_FILE`,
 read again on each request. It returns 503 when the file is not set, missing,
 larger than 1 MiB or not valid JSON.
+The page `/status` shows that list.
 
 ## Finished builds
 

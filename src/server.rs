@@ -163,6 +163,7 @@ pub fn router(api: ApiClient, status_file: Option<String>) -> Router {
         .route("/app/{section}", get(app_section))
         .route("/healthz", get(health))
         .route("/readyz", get(health))
+        .route("/status", get(|| async { Html(pages::status::markup()) }))
         .route("/api/runs", get(move || runs(status_file.clone())))
         .with_state(api)
 }
@@ -265,6 +266,17 @@ mod tests {
             .starts_with("text/html"));
         assert!(body.contains("IndieBuild"));
         assert!(body.contains("href=\"/login\""));
+    }
+
+    #[tokio::test]
+    async fn recent_builds_stay_reachable_from_the_home_page() {
+        let (_, _, home) = request(Method::GET, "/", None).await;
+        assert!(home.contains("href=\"/status\""));
+
+        let (status, _, body) = request(Method::GET, "/status", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("Latest verification runs"));
+        assert!(body.contains("fetch('/api/runs'"));
     }
 
     #[tokio::test]

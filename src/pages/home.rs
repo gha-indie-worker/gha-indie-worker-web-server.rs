@@ -27,7 +27,7 @@ pub fn markup() -> String {
   <div class="eyebrow">GHA Indie Worker</div>
   <h1>Build, deploy, and understand your infrastructure.</h1>
   <p>IndieBuild is the Rust-first CI/CD control plane for pipelines, deployments, application health, infrastructure drift, runners, and error correlation.</p>
-  <div class="actions"><a class="primary" href="/login">Sign in</a><a class="secondary" href="/app/overview">Open app</a></div>
+  <div class="actions"><a class="primary" href="/login">Sign in</a><a class="secondary" href="/app/overview">Open app</a><a class="secondary" href="/status">Recent builds</a></div>
   <div class="features">
     <div class="feature"><strong>Pipelines</strong>Run attempts, job DAGs, steps, logs, artifacts and deployment links.</div>
     <div class="feature"><strong>Applications & infra</strong>Desired/observed resource trees, environments, plans and drift.</div>
