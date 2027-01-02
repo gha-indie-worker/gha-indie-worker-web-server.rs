@@ -36,6 +36,11 @@ jobs:
             runner: macos-15
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      # Only for signing, which pull requests skip.
+      id-token: write
+      attestations: write
     timeout-minutes: 25
     env:
       PROGRAM: gha-indie-worker-web-server
@@ -89,6 +94,14 @@ jobs:
               $size_bytes, $target, $source_repo, $source_revision}' \
             > "dist/$PROGRAM.json"
           cat "dist/$PROGRAM.json"
+
+      # `bretelle up --signed` checks this. A pull request would be signed for
+      # GitHub's temporary merge commit, which the receipt does not name.
+      - name: Have GitHub sign the program
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/${{ env.PROGRAM }}
 
       - name: Upload the program and its receipt
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
