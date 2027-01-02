@@ -45,3 +45,21 @@ env = "GHA_INDIE_WORKER_STATUS_FILE"
 aliases = ["gha-indie-worker-status-file"]
 type = "string"
 help = "Path to the JSON file of recent CI runs served at /api/runs."
+
+[flags.shared-auth-base]
+env = "SHARED_AUTH_BASE"
+aliases = ["shared-auth-base"]
+type = "string"
+help = "Address of the shared login service that confirms sessions."
+
+[flags.gha-indie-worker-session-cookie-name]
+env = "GHA_INDIE_WORKER_SESSION_COOKIE_NAME"
+aliases = ["gha-indie-worker-session-cookie-name"]
+type = "string"
+help = "Name of the login service's __Host- session cookie."
+
+[flags.gha-indie-worker-sign-in-prefix]
+env = "GHA_INDIE_WORKER_SIGN_IN_PREFIX"
+aliases = ["gha-indie-worker-sign-in-prefix"]
+type = "string"
+help = "Path on this site that is forwarded to the login service's pages."

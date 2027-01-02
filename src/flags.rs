@@ -129,6 +129,27 @@ mod tests {
     }
 
     #[test]
+    fn sign_in_settings_from_the_environment_reach_the_configuration() {
+        let settings = [
+            ("SHARED_AUTH_BASE", "https://auth.invalid"),
+            ("GHA_INDIE_WORKER_SESSION_COOKIE_NAME", "__Host-giw"),
+            ("GHA_INDIE_WORKER_SIGN_IN_PREFIX", "/shared-auth"),
+        ];
+        let environment = settings.map(|(key, value)| (key.to_owned(), value.to_owned()));
+        let resolved = resolve_from(&["server".to_owned()], environment).expect("settings");
+        let config = crate::config::WebConfig::from_map(&resolved);
+        let values = [
+            config.shared_auth_base,
+            config.session_cookie_name,
+            config.sign_in_prefix,
+        ];
+        assert_eq!(
+            values.map(Option::unwrap_or_default),
+            settings.map(|(_, value)| value)
+        );
+    }
+
+    #[test]
     fn status_file_from_the_environment_reaches_the_configuration() {
         let resolved = resolve_from(
             &["server".to_owned()],

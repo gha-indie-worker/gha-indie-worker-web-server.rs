@@ -17,6 +17,15 @@ Main settings, all environment variables:
 - `GHA_INDIE_WORKER_API_HTTP_BASE`: the address of the API server. Without it, the
   dashboard reports the API as not configured.
 - `GHA_INDIE_WORKER_STATUS_FILE`: see above.
+- `SHARED_AUTH_BASE`: the address of the login service, for example
+  `https://auth.indiebuild.dev`. Pages under `/app` open only if its
+  `/auth/verify` confirms the visitor's session. Without this setting, nobody can open them.
+- `GHA_INDIE_WORKER_SESSION_COOKIE_NAME`: the login service's session cookie, the same
+  value as its `AUTH_SESSION_COOKIE_NAME`. Without it, only an `Authorization: Bearer`
+  header is accepted.
+- `GHA_INDIE_WORKER_SIGN_IN_PREFIX`: the path on this site that a proxy forwards to the
+  login service, for example `/shared-auth`, the same value as its
+  `AUTH_BROWSER_PUBLIC_PREFIX`. Without it, the sign-in button says that sign-in is not available.
 
 `/healthz` and `/readyz` answer 200 while the server is running. They do not check
 the API server.
