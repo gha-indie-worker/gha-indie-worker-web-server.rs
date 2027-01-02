@@ -124,15 +124,20 @@ fn only_cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     values.next().filter(|_| values.next().is_none())
 }
 
+/// The visitor's token travels to this address, so plain HTTP is only for this machine.
 fn verify_url(base: &str) -> Result<reqwest::Url, WebError> {
     let base = base.trim().trim_end_matches('/');
     reqwest::Url::parse(base)
         .ok()
-        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .filter(|url| url.scheme() == "https" || (url.scheme() == "http" && is_loopback(url)))
         .filter(|url| url.username().is_empty() && url.password().is_none())
         .filter(|url| url.query().is_none() && url.fragment().is_none())
         .and_then(|_| reqwest::Url::parse(&format!("{base}/auth/verify")).ok())
         .ok_or(WebError::InvalidConfiguration("SHARED_AUTH_BASE"))
+}
+
+fn is_loopback(url: &reqwest::Url) -> bool {
+    matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
 }
 
 /// Browsers let only this host set a `__Host-` cookie; the login service requires it too.
@@ -295,6 +300,8 @@ mod tests {
         for (key, value) in [
             ("SHARED_AUTH_BASE", ""),
             ("SHARED_AUTH_BASE", "ftp://auth.invalid"),
+            ("SHARED_AUTH_BASE", "http://secret.invalid"),
+            ("SHARED_AUTH_BASE", "http://localhost.secret.invalid"),
             ("SHARED_AUTH_BASE", "https://user:secret@auth.invalid"),
             ("SHARED_AUTH_BASE", "https://auth.invalid?secret"),
             ("GHA_INDIE_WORKER_SESSION_COOKIE_NAME", "secret"),
@@ -308,6 +315,19 @@ mod tests {
             let error = IdentityClient::new(&config(&[(key, value)])).expect_err(value);
             assert!(error.to_string().contains(key), "{error}");
             assert!(!error.to_string().contains("secret"), "{error}");
+        }
+    }
+
+    #[test]
+    fn the_login_service_is_reached_over_https_or_on_this_machine() {
+        for base in [
+            "https://auth.invalid/shared-auth",
+            "http://127.0.0.1:8120",
+            "http://localhost:8120/",
+            "http://[::1]:8120",
+        ] {
+            let client = IdentityClient::new(&config(&[("SHARED_AUTH_BASE", base)]));
+            assert!(client.is_ok(), "{base}");
         }
     }
 
