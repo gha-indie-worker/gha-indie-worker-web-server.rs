@@ -20,6 +20,7 @@ Main settings, all environment variables:
 - `SHARED_AUTH_BASE`: the address of the login service, for example
   `https://auth.indiebuild.dev`. Pages under `/app` open only if its
   `/auth/verify` confirms the visitor's session. Without this setting, nobody can open them.
+  It must use `https`, except for a login service on the same computer.
 - `GHA_INDIE_WORKER_SESSION_COOKIE_NAME`: the login service's session cookie, the same
   value as its `AUTH_SESSION_COOKIE_NAME`. Without it, only an `Authorization: Bearer`
   header is accepted.
