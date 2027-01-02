@@ -36,11 +36,6 @@ jobs:
             runner: macos-15
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
-    permissions:
-      contents: read
-      # Only for signing, which pull requests skip.
-      id-token: write
-      attestations: write
     timeout-minutes: 25
     env:
       PROGRAM: gha-indie-worker-web-server
@@ -95,14 +90,6 @@ jobs:
             > "dist/$PROGRAM.json"
           cat "dist/$PROGRAM.json"
 
-      # `bretelle up --signed` checks this. A pull request would be signed for
-      # GitHub's temporary merge commit, which the receipt does not name.
-      - name: Have GitHub sign the program
-        if: github.event_name != 'pull_request'
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/${{ env.PROGRAM }}
-
       - name: Upload the program and its receipt
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -110,3 +97,25 @@ jobs:
           path: dist
           if-no-files-found: error
           retention-days: 14
+
+  # `bretelle up --signed` checks these signatures. They are listed in a public
+  # log for good, so only builds of main get one. This is a job of its own so
+  # that no code from the build runs with the right to sign.
+  sign:
+    name: Have GitHub sign the programs
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: gha-indie-worker-web-server-*
+          path: dist
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*/gha-indie-worker-web-server
