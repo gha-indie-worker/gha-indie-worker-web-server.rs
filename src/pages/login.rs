@@ -27,7 +27,7 @@ pub fn markup() -> String {
   <h1>Sign in</h1>
   <p>Authenticate with the IndieBuild product identity service to view your CI/CD pipelines, deployments, application health, infrastructure state, runners, errors, and audit history.</p>
   <a class="button" href="/auth/start">Continue with IndieBuild</a>
-  <p class="note"><strong>Fail-closed preview:</strong> the shared-auth exchange is not enabled on this branch yet. <code>/app/**</code> accepts only an already-verified bearer identity and otherwise redirects here. No development identity or browser database credential is used.</p>
+  <p class="note">The IndieBuild login service checks your session on every visit. Without a valid session, you come back to this page.</p>
   <a class="secondary" href="/">Back to indiebuild.dev</a>
 </main>
 </body>
@@ -39,10 +39,10 @@ mod tests {
     use super::markup;
 
     #[test]
-    fn login_explains_fail_closed_identity_boundary() {
+    fn login_explains_that_sessions_are_checked() {
         let html = markup();
         assert!(html.contains("Continue with IndieBuild"));
-        assert!(html.contains("Fail-closed preview"));
+        assert!(html.contains("checks your session on every visit"));
         assert!(html.contains("/auth/start"));
         assert!(!html.contains("service_role"));
     }

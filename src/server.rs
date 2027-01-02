@@ -3,7 +3,8 @@
 use crate::api_client::ApiClient;
 use crate::config::WebConfig;
 use crate::error::WebError;
-use crate::{auth, pages};
+use crate::identity::{Denied, IdentityClient};
+use crate::pages;
 use axum::{
     extract::{Path, State},
     http::{header, HeaderMap, StatusCode},
@@ -68,38 +69,58 @@ fn non_empty(field: &'static str, value: &str) -> Result<String, WebError> {
     Ok(value.to_owned())
 }
 
-fn verified_bearer(headers: &HeaderMap) -> bool {
-    headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| auth::require_bearer(Some(value)).ok())
-        .is_some()
+#[derive(Clone)]
+struct AppState {
+    api: ApiClient,
+    identity: IdentityClient,
 }
 
-async fn app_root(headers: HeaderMap) -> Response {
-    if verified_bearer(&headers) {
-        Redirect::to("/app/overview").into_response()
-    } else {
-        Redirect::to("/login").into_response()
+fn refuse(denied: Denied) -> Response {
+    match denied {
+        Denied::SignedOut => Redirect::to("/login").into_response(),
+        Denied::Unavailable => sign_in_unavailable(),
+    }
+}
+
+async fn app_root(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    match state.identity.require_person(&headers).await {
+        Ok(()) => Redirect::to("/app/overview").into_response(),
+        Err(denied) => refuse(denied),
     }
 }
 
 async fn app_section(
-    State(api): State<ApiClient>,
+    State(state): State<AppState>,
     headers: HeaderMap,
     Path(section): Path<String>,
 ) -> Response {
-    if !verified_bearer(&headers) {
-        return Redirect::to("/login").into_response();
+    if let Err(denied) = state.identity.require_person(&headers).await {
+        return refuse(denied);
     }
-    Html(pages::dashboard::markup(&section, &api.status().await)).into_response()
+    (
+        [(header::CACHE_CONTROL, "no-store, private")],
+        Html(pages::dashboard::markup(
+            &section,
+            &state.api.status().await,
+        )),
+    )
+        .into_response()
 }
 
-async fn auth_start() -> Response {
+async fn auth_start(State(state): State<AppState>) -> Response {
+    state
+        .identity
+        .sign_in()
+        .map_or_else(sign_in_unavailable, |path| {
+            Redirect::to(path).into_response()
+        })
+}
+
+fn sign_in_unavailable() -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,
         Html(
-            "<!doctype html><html><body><h1>Identity exchange not configured</h1><p>This branch fails closed until shared-auth is connected. No development identity is minted.</p><a href=\"/login\">Back to sign in</a></body></html>"
+            "<!doctype html><html><body><h1>Sign-in is not available</h1><p>The login service is not set up for this site or does not answer. Nobody is let in without it.</p><a href=\"/login\">Back to sign in</a></body></html>"
                 .to_string(),
         ),
     )
@@ -154,7 +175,7 @@ async fn runs(status_file: Option<String>) -> Response {
         .into_response()
 }
 
-pub fn router(api: ApiClient, status_file: Option<String>) -> Router {
+pub fn router(api: ApiClient, identity: IdentityClient, status_file: Option<String>) -> Router {
     Router::new()
         .route("/", get(|| async { Html(pages::home::markup()) }))
         .route("/login", get(|| async { Html(pages::login::markup()) }))
@@ -165,15 +186,16 @@ pub fn router(api: ApiClient, status_file: Option<String>) -> Router {
         .route("/readyz", get(health))
         .route("/status", get(|| async { Html(pages::status::markup()) }))
         .route("/api/runs", get(move || runs(status_file.clone())))
-        .with_state(api)
+        .with_state(AppState { api, identity })
 }
 
 pub async fn run(config: &WebConfig) -> Result<(), WebError> {
     let plan = startup_plan(config)?;
     let api = ApiClient::new(config.api_http_base.as_deref())?;
+    let identity = IdentityClient::new(config)?;
     let listener = tokio::net::TcpListener::bind(&plan.bind).await?;
     println!("web Http endpoint {}", listener.local_addr()?);
-    axum::serve(listener, router(api, config.status_file.clone())).await?;
+    axum::serve(listener, router(api, identity, config.status_file.clone())).await?;
     Ok(())
 }
 
@@ -184,7 +206,37 @@ mod tests {
         body::{to_bytes, Body},
         http::{Method, Request},
     };
+    use std::collections::BTreeMap;
     use tower::ServiceExt;
+
+    /// An identity check that uses a login service which knows only `test-token`.
+    async fn identity() -> IdentityClient {
+        let verify = |headers: HeaderMap| async move {
+            let known = headers
+                .get(header::AUTHORIZATION)
+                .is_some_and(|value| value == "Bearer test-token");
+            if known {
+                (StatusCode::OK, [("x-auth-user-id", "9b2f")]).into_response()
+            } else {
+                StatusCode::UNAUTHORIZED.into_response()
+            }
+        };
+        let login_service = Router::new().route("/auth/verify", get(verify));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let base = format!("http://{}", listener.local_addr().expect("address"));
+        tokio::spawn(async move { axum::serve(listener, login_service).await });
+        identity_with(&[("SHARED_AUTH_BASE", &base)])
+    }
+
+    fn identity_with(settings: &[(&str, &str)]) -> IdentityClient {
+        let settings = settings
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect();
+        IdentityClient::new(&WebConfig::from_map(&settings)).expect("identity client")
+    }
 
     #[test]
     fn startup_plan_derives_capabilities_without_retaining_the_database_url() {
@@ -193,7 +245,7 @@ mod tests {
             api_http_base: Some("http://api:8080".into()),
             database_url: Some("postgres://sensitive-value".into()),
             nats_url: Some("nats://worker:credential@nats.internal:4222".into()),
-            status_file: None,
+            ..WebConfig::from_map(&BTreeMap::new())
         };
 
         let plan = startup_plan(&config).expect("valid web startup plan");
@@ -216,11 +268,8 @@ mod tests {
     #[test]
     fn startup_plan_rejects_blank_optional_configuration() {
         let error = startup_plan(&WebConfig {
-            bind: "127.0.0.1:8081".into(),
             api_http_base: Some("  ".into()),
-            database_url: None,
-            nats_url: None,
-            status_file: None,
+            ..WebConfig::from_map(&BTreeMap::new())
         })
         .expect_err("blank API base must fail closed");
 
@@ -235,11 +284,20 @@ mod tests {
         path: &str,
         bearer: Option<&str>,
     ) -> (StatusCode, HeaderMap, String) {
+        request_to(identity().await, method, path, bearer).await
+    }
+
+    async fn request_to(
+        identity: IdentityClient,
+        method: Method,
+        path: &str,
+        bearer: Option<&str>,
+    ) -> (StatusCode, HeaderMap, String) {
         let mut builder = Request::builder().method(method).uri(path);
         if let Some(token) = bearer {
             builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
         }
-        let response = router(ApiClient::new(None).expect("client"), None)
+        let response = router(ApiClient::new(None).expect("client"), identity, None)
             .oneshot(builder.body(Body::empty()).expect("request"))
             .await
             .expect("router response");
@@ -291,8 +349,10 @@ mod tests {
 
     #[tokio::test]
     async fn bearer_identity_reaches_operational_dashboard() {
-        let (status, _, body) = request(Method::GET, "/app/pipelines", Some("test-token")).await;
+        let (status, headers, body) =
+            request(Method::GET, "/app/pipelines", Some("test-token")).await;
         assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store, private");
         assert!(body.contains("Run attempt DAG"));
         assert!(body.contains("Infrastructure"));
         assert!(body.contains("Errors"));
@@ -300,15 +360,48 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn login_is_real_surface_but_identity_start_fails_closed_until_wired() {
+    async fn a_made_up_token_does_not_open_the_dashboard() {
+        for path in ["/app", "/app/pipelines"] {
+            let (status, headers, body) = request(Method::GET, path, Some("made-up")).await;
+            assert_eq!(status, StatusCode::SEE_OTHER);
+            assert_eq!(headers[header::LOCATION], "/login");
+            assert!(body.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn without_a_login_service_a_token_opens_nothing() {
+        let (status, _, body) = request_to(
+            identity_with(&[]),
+            Method::GET,
+            "/app/pipelines",
+            Some("test-token"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(!body.contains("Run attempt DAG"));
+    }
+
+    #[tokio::test]
+    async fn signing_in_starts_at_the_login_service_when_it_is_served_here() {
+        let identity = identity_with(&[("GHA_INDIE_WORKER_SIGN_IN_PREFIX", "/shared-auth")]);
+        let (status, headers, _) = request_to(identity, Method::GET, "/auth/start", None).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(
+            headers[header::LOCATION],
+            "/shared-auth/auth/browser/sign-in?return=/app/overview"
+        );
+    }
+
+    #[tokio::test]
+    async fn sign_in_is_unavailable_until_the_login_service_is_set_up() {
         let (login_status, _, login_body) = request(Method::GET, "/login", None).await;
         assert_eq!(login_status, StatusCode::OK);
         assert!(login_body.contains("Continue with IndieBuild"));
 
         let (start_status, _, start_body) = request(Method::GET, "/auth/start", None).await;
         assert_eq!(start_status, StatusCode::SERVICE_UNAVAILABLE);
-        assert!(start_body.contains("shared-auth"));
-        assert!(start_body.contains("fails closed"));
+        assert!(start_body.contains("Sign-in is not available"));
     }
 
     #[tokio::test]
@@ -353,7 +446,8 @@ mod tests {
     }
 
     async fn runs_response(status_file: Option<String>) -> (StatusCode, HeaderMap, String) {
-        let response = router(ApiClient::new(None).expect("client"), status_file)
+        let identity = identity_with(&[]);
+        let response = router(ApiClient::new(None).expect("client"), identity, status_file)
             .oneshot(
                 Request::builder()
                     .uri("/api/runs")
