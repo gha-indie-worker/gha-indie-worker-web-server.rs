@@ -26,7 +26,8 @@ Main settings, all environment variables:
   header is accepted.
 - `GHA_INDIE_WORKER_SIGN_IN_PREFIX`: the path on this site that a proxy forwards to the
   login service, for example `/shared-auth`, the same value as its
-  `AUTH_BROWSER_PUBLIC_PREFIX`. Without it, the sign-in button says that sign-in is not available.
+  `AUTH_BROWSER_PUBLIC_PREFIX`. Use `/` if the proxy forwards `/auth/browser/` itself
+  and that setting is empty. Without it, the sign-in button says that sign-in is not available.
 
 `/healthz` and `/readyz` answer 200 while the server is running. They do not check
 the API server.

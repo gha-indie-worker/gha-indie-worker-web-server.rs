@@ -155,10 +155,11 @@ fn session_cookie_name(name: &str) -> Result<String, WebError> {
 }
 
 /// A path on this site, so that the setting cannot send people to another one.
-fn sign_in_path(prefix: &str) -> Result<String, WebError> {
-    let prefix = prefix.trim_end_matches('/');
-    let valid = prefix.starts_with('/')
-        && !prefix.starts_with("//")
+/// `/` means that the login service's pages are served without a prefix.
+fn sign_in_path(setting: &str) -> Result<String, WebError> {
+    let prefix = setting.trim_end_matches('/');
+    let valid = setting.starts_with('/')
+        && !setting.starts_with("//")
         && prefix
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_'));
@@ -333,13 +334,21 @@ mod tests {
 
     #[test]
     fn the_sign_in_page_is_on_this_site() {
-        let client = IdentityClient::new(&config(&[(
-            "GHA_INDIE_WORKER_SIGN_IN_PREFIX",
-            "/shared-auth/",
-        )]));
-        assert_eq!(
-            client.expect("client").sign_in(),
-            Some("/shared-auth/auth/browser/sign-in?return=/app/overview")
-        );
+        for (prefix, path) in [
+            (
+                "/shared-auth/",
+                "/shared-auth/auth/browser/sign-in?return=/app/overview",
+            ),
+            ("/", "/auth/browser/sign-in?return=/app/overview"),
+        ] {
+            let client =
+                IdentityClient::new(&config(&[("GHA_INDIE_WORKER_SIGN_IN_PREFIX", prefix)]));
+            assert_eq!(client.expect("client").sign_in(), Some(path));
+        }
+        for prefix in ["", "//", "//other.example", "https://other.example", "x"] {
+            let client =
+                IdentityClient::new(&config(&[("GHA_INDIE_WORKER_SIGN_IN_PREFIX", prefix)]));
+            assert!(client.is_err(), "{prefix}");
+        }
     }
 }
